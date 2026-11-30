@@ -31,19 +31,30 @@ presence: everyone
 #     worlds). A player in any circle with no entry is never moved, so a visitor in both a kids' and an adults'
 #     circle is left alone.
 #   - no-circle: where players in no circle at all wait. Pair it with circle-only-worlds for a circle-only station.
+#     Its fallback is where they're sent. Add a worlds list (it must include the fallback) if they may be in more
+#     than that one world, for example to let them use the lobby.
 #   - message (optional): the line the moved player gets, in MiniMessage. <world> is the world they're sent to.
-# If a fallback world doesn't exist, a player who needs it is disconnected with a short, kind message. They aren't
-# sent to any other world, the main one included. /posse status and the log name the missing world.
-# If the config can't be read when the server starts, only players with posse.bypass can join until it's fixed.
-# Nothing goes to other players.
+# A group's fallback is its home world. If a player needs it and it isn't loaded, the lobby-world rule below applies.
+# /posse status and the log name any world that's missing.
+# If Posse's config can't be read or Posse can't start, only players with posse.bypass can join. There's no switch
+# to turn that off.
 #   home-worlds:
 #     kids:
 #       worlds: [kids_world, kids_world_nether, kids_world_the_end]
 #       fallback: kids_world
 #       message: "<gray>Welcome back! You're in the kids' world."
 #     no-circle:
+#       worlds: [station, lobby_world]
 #       fallback: station
 home-worlds: {}
+
+# This server's lobby, used with home-worlds when a player's home world isn't loaded. Posse sends them to the lobby
+# only if it's loaded and in the worlds their group may be in (for players in no circle, the no-circle list).
+# Otherwise they're disconnected with a short, kind message. They're never left where they are, and no other world
+# stands in. The main world is used only if you name it here and list it for their group. A fallback that isn't one
+# of the group's own worlds can't be used: Posse refuses that config, and the lobby doesn't change it.
+# Leave "" for no lobby: a player whose home world isn't loaded is then disconnected.
+lobby-world: ""
 
 # Who sees the author of a written book (D291). With hide on, a player sees a book's author only if they share a
 # circle with that person, or are that person. Everyone else sees shown-as in its place, and a title that holds the
@@ -123,6 +134,7 @@ messages:
   filtered-item-name: "<gray>That name has a word we don't use here. Try a different one!"
   home-moved: "<gray>Welcome back! You're in <white><world></white>."
   home-waiting: "<gray>Welcome! You can wait here until an admin adds you to a group."
+  home-lobby: "<gray>You're in <white><world></white> for now, because your usual world isn't open."
   circles-off: "<gray>Everyone on the server can hear you."
   circles-none: "<gray>You're not in any circles, so only people in the same world can hear you."
   circles-yours: "<gray>Your circles: <white><circles></white>"

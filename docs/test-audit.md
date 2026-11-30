@@ -5,23 +5,30 @@ Kept by this repo's owning session (Minecraft: Plugins Lead), per `~/Code/CLAUDE
 
 ## 2026-11-30: home worlds and a paused start fail closed (0.11.3)
 
-All rows are fail-closed checks. The unit tests pass. **The bot checks are written and have not been run on any server.**
+All rows are fail-closed checks. The 214 unit tests pass. **The bot checks are written and have not been run on any server.**
 
 | Fail-closed promise | Covered by |
 | --- | --- |
-| A missing fallback gives a disconnect, for a player in a disallowed world, one already in the main world, one with no circle, and with nothing loaded; with several circles only the first entry's fallback counts; a fallback that is there moves as before | unit `HomeWorldsTest` |
-| Join: pending at once, no tell, no join line, kicked on the next tick | unit `HomeWorldsListenerTest`; bot `home-worlds.js`, "(rejoin)" and "already standing in the main world" |
-| World change: pending, then kicked, no tell, no leave line | unit; bot "(world change)" |
-| Respawn: pending, respawn point left alone, kicked on the next tick if still online | unit; bot "(respawn)" |
+| A fallback that isn't loaded never leads to the main world: disconnect for a player in a disallowed world, one already in the main world, one with no circle, and with nothing loaded; with several circles only the first entry's fallback counts; a loaded fallback moves as before | unit `HomeWorldsTest` |
+| Lobby: used only when named, loaded and in the group's worlds (the no-circle list for no circle); not named, not loaded or not allowed disconnects; the main world only as that lobby; a fallback outside the group's worlds disconnects even with a good lobby; a loaded fallback comes first | unit `HomeWorldsTest`, `HomeWorldsListenerTest`; bot `home-worlds.js`, "Lobby" |
+| `lobby-world` and `no-circle.worlds`: default empty, wrong types and an empty list or one without the fallback are errors, a lobby that can never be used warns | unit `SettingsLoaderTest` |
+| Join: pending at once, nothing told, no join line, kicked on the next tick | unit `HomeWorldsListenerTest`; bot "(rejoin)" and "already standing in the main world" |
+| World change: pending, then kicked, nothing told, no leave line | unit; bot "(world change)" |
+| Respawn: pending, kicked on the next tick; the respawn points back at an allowed death world, and is left alone when there is none | unit; bot "(respawn)" (disconnect only) |
 | A fallback that is really unloaded disconnects, and the player is not saved in another world | bot "A fallback world that really is unloaded" |
 | A teleport that returns false or ends in an error, or a world gone by teleport time, disconnects | unit; bot "Failed delayed move" (false only) |
 | The warning names the missing world and no player; `posse status` warns beforehand | bot |
-| Paused at startup: refused without `posse.bypass` (operators and `posse.admin` too), a permission check that throws refuses, another plugin's refusal is kept, the log is once a minute and names nobody | unit `PausedLoginGateTest`; bot `home-worlds.js` "Paused at startup" and `suite.js` "Config: broken at startup" |
+| A cancelled kick: tried again until the player has gone, warned once, no second round, an old retry does nothing after a rejoin; the held player's events are cancelled and no leave line goes out | unit `EvictionTest` (every handler's presence and priority; movement and teleport driven) and `HomeWorldsListenerTest`; bot `home-worlds.js`, "A disconnect another plugin cancels" (stays connected, chat and `/msg` reach nobody, teleport refused, gone once allowed) |
+| Paused at startup: refused without `posse.bypass` (operators and `posse.admin` too), a permission check that throws refuses, another plugin's refusal is kept, the log is once a minute and names nobody | unit `PausedLoginGateTest`; bot `home-worlds.js` "Paused at startup", `suite.js` "Config: broken at startup", `reach-leaks.js` paused part |
+| A login another plugin allowed again is caught at join: held at once, join line dropped, disconnected, retried if cancelled | unit `PausedLoginGateTest`; bot `home-worlds.js`, "Paused at startup" with `/mt allowlogin` |
+| The login check runs at HIGHEST, the hold at LOWEST and the silence at HIGHEST | unit `theChecksHaveTheLastWordAndTheHoldComesFirst` |
+| The guard goes in before anything that can fail; nothing escapes; a later failure leaves joins paused; a guard failure shuts the server down | unit `StartupTest` |
 | Bypass can join while paused; after a fix and reload everyone can | unit; bot |
+| `inSharedCircle`: same world doesn't count, shared circle and bypass do, no circles means true, a pending player is false while circles are in use | unit `ReachTest` |
 
-Only a server run can show: that Paper calls the login listener on each version, that LuckPerms answers `posse.bypass` that early, that a kick on these paths sends no join or leave line, and where Paper saves a player kicked while respawning (the bot suite doesn't check that one).
+Only a server run can show: that Paper calls both login checks on each version, that LuckPerms answers `posse.bypass` that early, that a kick on these paths sends no join or leave line, that a held player's actions really are cancelled by the live server, and where Paper saves a player kicked while respawning (the bot suite doesn't check that one). Bots on 26.3 can't use blocks, so block use by a held player rests on the unit test of the handler list.
 
-Gaps skipped: a plugin that cancels the kick (the player stays pending and reaches nobody; no test). `onEnable` failing outright disables Posse, which then enforces nothing; that is outside this change.
+Gaps skipped: `PossePlugin`'s own wiring (registering the check, the paused flag, the service's null and error answers) has no unit test, because it needs a running server, and no bot check makes startup fail, since there's no safe way to trigger it from outside. Most of `Eviction`'s cancel handlers are covered by the handler list and priority test and not driven one by one; they share one method.
 
 ## 2026-11-27: names that reach past circles (0.11.2, K832)
 

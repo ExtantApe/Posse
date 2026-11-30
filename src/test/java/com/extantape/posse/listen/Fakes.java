@@ -9,8 +9,11 @@ import org.bukkit.entity.Player;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -25,7 +28,7 @@ final class Fakes {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> T proxy(Class<T> type, String label, InvocationHandler handler) {
+    static <T> T proxy(Class<T> type, String label, InvocationHandler handler) {
         return (T) Proxy.newProxyInstance(Fakes.class.getClassLoader(), new Class<?>[]{type}, (self, method, args) -> {
             switch (method.getName()) {
                 case "equals" -> {
@@ -55,6 +58,48 @@ final class Fakes {
         return world;
     }
 
+    /** A server with a made-up scheduler: nothing queued runs until the test says so. */
+    static class Scheduler implements Eviction.Host {
+        final Map<UUID, Someone> online = new HashMap<>();
+        final ArrayDeque<Runnable> queued = new ArrayDeque<>();
+        /** Further tries at a disconnect, kept apart so that running the queue can't loop for ever. */
+        final ArrayDeque<Runnable> retries = new ArrayDeque<>();
+        final List<String> warnings = new ArrayList<>();
+
+        Someone add(Someone someone) {
+            online.put(someone.id, someone);
+            return someone;
+        }
+
+        void run() {
+            while (!queued.isEmpty()) queued.poll().run();
+        }
+
+        /** Lets the wait between tries pass once. */
+        void retry() {
+            List<Runnable> due = new ArrayList<>(retries);
+            retries.clear();
+            due.forEach(Runnable::run);
+        }
+
+        @Override public Player player(UUID id) {
+            Someone someone = online.get(id);
+            return someone == null || !someone.online ? null : someone.player;
+        }
+
+        @Override public void nextTick(Runnable task) {
+            queued.add(task);
+        }
+
+        @Override public void later(Runnable task, long ticks) {
+            (ticks == Eviction.RETRY_TICKS ? retries : queued).add(task);
+        }
+
+        @Override public void warn(String line) {
+            warnings.add(line);
+        }
+    }
+
     /** A made-up player and a record of what was done to them. */
     static final class Someone {
         final UUID id;
@@ -64,6 +109,10 @@ final class Fakes {
         boolean online = true;
         boolean playedBefore = true;
         boolean permissionsBroken;
+        /** Another plugin cancels every kick, so the player stays. */
+        boolean kickCancelled;
+        int vehiclesLeft;
+        int inventoriesClosed;
         final List<String> kicks = new ArrayList<>();
         final List<String> heard = new ArrayList<>();
         final List<Location> teleports = new ArrayList<>();
@@ -86,6 +135,15 @@ final class Fakes {
                 }
                 case "kick" -> {
                     kicks.add(text((Component) args[0]));
+                    if (!kickCancelled) online = false;
+                    yield null;
+                }
+                case "leaveVehicle" -> {
+                    vehiclesLeft++;
+                    yield false;
+                }
+                case "closeInventory" -> {
+                    inventoriesClosed++;
                     yield null;
                 }
                 case "sendMessage" -> {

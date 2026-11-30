@@ -25,6 +25,8 @@ import java.util.Locale;
  *   mt stall <player> <ms>   after that player next joins, makes each of the next 30 ticks take <ms> longer, so a
  *                            20-tick delay lasts about 20 x <ms> in real time and a test can look inside it (D297)
  *   mt blocktp <player>      cancels every later teleport of that player, so a move Posse tries fails (D297)
+ *   mt blockkick <player> <on>  while on is true, cancels every kick of that player, as another plugin might
+ *   mt allowlogin <player>   allows that player's next login again after other plugins refused it
  *   mt where <player>        prints "HRT where <player> <world>"
  *   mt tps                   prints "HRT tps <1m> mspt <avg>"
  *   mt worlds                prints "HRT worlds <name,name,...>"
@@ -77,6 +79,23 @@ public final class LiveTestHelper extends JavaPlugin implements Listener {
     @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
     public void onTeleport(org.bukkit.event.player.PlayerTeleportEvent event) {
         if (blocked.contains(event.getPlayer().getName())) event.setCancelled(true);
+    }
+
+    /** Players whose kicks are cancelled (mt blockkick). */
+    private final java.util.Set<String> unkickable = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+    public void onKick(org.bukkit.event.player.PlayerKickEvent event) {
+        if (unkickable.contains(event.getPlayer().getName())) event.setCancelled(true);
+    }
+
+    /** Players whose next refused login is allowed again (mt allowlogin). */
+    private final java.util.Set<String> allowedLogins = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR)
+    public void onLogin(org.bukkit.event.player.PlayerLoginEvent event) {
+        if (allowedLogins.remove(event.getPlayer().getName())) event.allow();
     }
 
     /** Players whose next join is followed by a main-thread stall: name to milliseconds (mt stall). */
@@ -161,6 +180,19 @@ public final class LiveTestHelper extends JavaPlugin implements Listener {
                 .then(Commands.literal("blocktp").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
                     blocked.add(StringArgumentType.getString(ctx, "player"));
                     getLogger().info("HRT blocktp set");
+                    return 1;
+                })))
+                .then(Commands.literal("blockkick").then(Commands.argument("player", StringArgumentType.word())
+                        .then(Commands.argument("on", com.mojang.brigadier.arguments.BoolArgumentType.bool()).executes(ctx -> {
+                            String name = StringArgumentType.getString(ctx, "player");
+                            if (com.mojang.brigadier.arguments.BoolArgumentType.getBool(ctx, "on")) unkickable.add(name);
+                            else unkickable.remove(name);
+                            getLogger().info("HRT blockkick set");
+                            return 1;
+                        }))))
+                .then(Commands.literal("allowlogin").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
+                    allowedLogins.add(StringArgumentType.getString(ctx, "player"));
+                    getLogger().info("HRT allowlogin set");
                     return 1;
                 })))
                 .then(Commands.literal("where").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {

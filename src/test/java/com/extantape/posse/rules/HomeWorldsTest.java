@@ -168,6 +168,114 @@ class HomeWorldsTest {
         assertEquals(0, HomeWorlds.joinDelayTicks(true));
     }
 
+    /** Kids may use their own world or the station; people in no circle the cave, where they wait, or the station. */
+    private static HomeWorlds withLobby(String lobby) {
+        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
+        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "station"), "kidland", "Hello kid"));
+        return new HomeWorlds(by, new HomeWorlds.Entry(Set.of("cave", "station"), "cave", "Wait here"), lobby);
+    }
+
+    private static HomeWorlds.Move without(HomeWorlds h, Subject s, String... missing) {
+        Set<String> gone = Set.of(missing);
+        return h.decide(REACH, s, s.world(), w -> EXISTS.test(w) && !gone.contains(w));
+    }
+
+    @Test
+    void theLobbyIsNotUsedWhileTheHomeWorldIsLoaded() {
+        assertEquals("kidland", decide(withLobby("station"), player("Kit", "grownups", circle("kids"))).world());
+    }
+
+    @Test
+    void withNoHomeWorldAnAllowedLoadedLobbyTakesThemWithoutTheEntrysOwnLine() {
+        HomeWorlds.Move m = without(withLobby("station"), player("Kit", "grownups", circle("kids")), "kidland");
+        assertEquals("station", m.world());
+        assertEquals("kidland", m.wanted());
+        assertEquals(HomeWorlds.Kind.LOBBY, m.kind());
+        assertNull(m.message());
+        assertFalse(m.disconnect());
+    }
+
+    @Test
+    void someoneAlreadyInTheAllowedLobbyStays() {
+        assertNull(without(withLobby("station"), player("Kit", "station", circle("kids")), "kidland"));
+        assertNull(without(withLobby("station"), player("New", "station"), "cave"));
+    }
+
+    @Test
+    void aLobbyTheirGroupMayNotBeInDisconnects() {
+        assertDisconnect(without(withLobby("grownups"), player("Kit", "main", circle("kids")), "kidland"), "kidland");
+        assertDisconnect(without(withLobby("kidland"), player("New", "main"), "cave"), "cave");
+    }
+
+    @Test
+    void aLobbyThatIsNotLoadedDisconnects() {
+        assertDisconnect(without(withLobby("station"), player("Kit", "grownups", circle("kids")), "kidland", "station"), "kidland");
+        assertDisconnect(without(withLobby("station"), player("New", "grownups"), "cave", "station"), "cave");
+    }
+
+    @Test
+    void withNoLobbyNamedAMissingHomeWorldDisconnects() {
+        for (String none : new String[]{"", null}) {
+            assertDisconnect(without(withLobby(none), player("Kit", "grownups", circle("kids")), "kidland"), "kidland");
+        }
+    }
+
+    @Test
+    void peopleInNoCircleFollowTheSameRuleUsingTheirOwnList() {
+        HomeWorlds.Move m = without(withLobby("station"), player("New", "grownups"), "cave");
+        assertEquals("station", m.world());
+        assertEquals(HomeWorlds.Kind.LOBBY, m.kind());
+    }
+
+    @Test
+    void aNoCircleListLetsThemStayInAnyWorldOnIt() {
+        assertNull(decide(withLobby(""), player("New", "station")));
+        assertNull(decide(withLobby(""), player("New", "cave")));
+        assertEquals("cave", decide(withLobby(""), player("New", "main")).world());
+    }
+
+    @Test
+    void theMainWorldIsUsedOnlyWhenItIsTheNamedAllowedLobby() {
+        assertDisconnect(without(withLobby(""), player("Kit", "grownups", circle("kids")), "kidland"), "kidland");
+        assertDisconnect(without(withLobby("main"), player("Kit", "grownups", circle("kids")), "kidland"), "kidland");
+        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
+        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "main"), "kidland", null));
+        HomeWorlds mainIsLobby = new HomeWorlds(by, null, "main");
+        assertEquals("main", without(mainIsLobby, player("Kit", "grownups", circle("kids")), "kidland").world());
+    }
+
+    @Test
+    void aHomeWorldTheGroupMayNotBeInDisconnectsEvenWithAnAllowedLobby() {
+        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
+        by.put("kids", new HomeWorlds.Entry(Set.of("station"), "kidland", null));
+        HomeWorlds wrong = new HomeWorlds(by, null, "station");
+        assertDisconnect(decide(wrong, player("Kit", "grownups", circle("kids"))), "kidland");
+    }
+
+    @Test
+    void theLobbyCountsAsANamedWorldOnlyWhileTheRulesAreOn() {
+        assertEquals(Set.of("cave", "kidland", "station"), withLobby("station").namedWorlds());
+        assertTrue(new HomeWorlds(Map.of(), null, "station").namedWorlds().isEmpty());
+        assertTrue(new HomeWorlds(Map.of(), null, "station").problems(w -> false).isEmpty());
+    }
+
+    @Test
+    void aMissingWorldSaysWhatHappensMeanwhile() {
+        assertTrue(withLobby("station").problems(EXISTS).isEmpty());
+        assertEquals(List.of("home-worlds: the world \"kidland\" doesn't exist, so players who need it go to the lobby "
+                        + "if their group may be there, and are disconnected if not."),
+                withLobby("station").problems(w -> !w.equals("kidland")));
+        assertEquals(List.of("home-worlds: the world \"kidland\" doesn't exist, so players who need it are disconnected "
+                        + "until it does."),
+                withLobby("").problems(w -> !w.equals("kidland")));
+        assertEquals(List.of("home-worlds: the lobby world \"main\" doesn't exist, so a player whose home world can't "
+                        + "be used is disconnected."),
+                withLobby("main").problems(w -> !w.equals("main")));
+        assertEquals(List.of("home-worlds: the world \"cave\" doesn't exist, so players who need it are disconnected "
+                        + "until it does."),
+                withLobby("cave").problems(w -> !w.equals("cave")));
+    }
+
     @Test
     void aKidPlacedInAnAllowedLobbyStaysAndOneInADisallowedWorldIsMoved() {
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();

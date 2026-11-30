@@ -19,22 +19,20 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /**
  * Applies {@link HomeWorlds} (D290): on join, on respawn, and after any world change, as a safety net for a teleport
  * that got past the world plugin. Only the moved player is told anything. A player who must leave a world and has no
- * world to go to is disconnected.
+ * world they may go to is disconnected through {@link Eviction}, which holds them until they have gone.
  */
 public final class HomeWorldsListener implements Listener {
     /** What a disconnected player reads. */
     static final String SORRY = "Sorry, we couldn't get you to your world. Please join again.";
 
     /** What this listener needs from the server and from Posse, so tests can stand in for both. */
-    interface Host {
+    interface Host extends Eviction.Host {
         /** The home-worlds rules, or null while Posse is paused. */
         HomeWorlds home();
 
@@ -42,30 +40,23 @@ public final class HomeWorldsListener implements Listener {
 
         World world(String name);
 
-        Player player(UUID id);
-
-        void nextTick(Runnable task);
-
-        void later(Runnable task, long ticks);
-
         void tell(Player player, String messageKey, Map<String, String> vars);
-
-        void warn(String line);
 
         /** Sends the player's held join line, if there is one. */
         void announce(Player player);
     }
 
     private final Host host;
-    /** Players on their way out. Nothing may end their pending state or announce them before they have gone. */
-    private final Set<UUID> leaving = new HashSet<>();
+    /** Holds and disconnects players on their way out. Nothing may end their pending state or announce them. */
+    private final Eviction eviction;
 
-    public HomeWorldsListener(PossePlugin plugin) {
-        this(hostOf(plugin));
+    public HomeWorldsListener(PossePlugin plugin, Eviction eviction) {
+        this(hostOf(plugin), eviction);
     }
 
-    HomeWorldsListener(Host host) {
+    HomeWorldsListener(Host host, Eviction eviction) {
         this.host = host;
+        this.eviction = eviction;
     }
 
     private static Host hostOf(PossePlugin plugin) {
@@ -126,34 +117,21 @@ public final class HomeWorldsListener implements Listener {
     }
 
     private void tell(Player player, HomeWorlds.Move move) {
-        String key = move.kind() == HomeWorlds.Kind.NO_CIRCLE ? "home-waiting" : "home-moved";
+        String key = switch (move.kind()) {
+            case NO_CIRCLE -> "home-waiting";
+            case LOBBY -> "home-lobby";
+            default -> "home-moved";
+        };
         Map<String, String> vars = Map.of("world", move.world());
         if (move.message() != null) {
             if (!move.message().isBlank()) player.sendMessage(Messages.parse(move.message(), vars));
         } else host.tell(player, key, vars);
     }
 
-    /**
-     * Makes the player pending, so no join or leave line about them reaches anyone, and marks them as on the way out.
-     * The warning names the missing world and never the player.
-     */
-    private void markLeaving(UUID id, HomeWorlds.Move move) {
-        Pending.begin(id);
-        if (leaving.add(id)) {
-            host.warn("home-worlds fallback " + move.wanted()
-                    + " doesn't exist; a player who couldn't be placed was disconnected");
-        }
-    }
-
-    /**
-     * Disconnects on the next tick. A kick from inside the join event would run the quit handlers before the join
-     * handlers had finished, and the join line could then go out after the pending state had ended.
-     */
-    private void disconnectNextTick(UUID id) {
-        host.nextTick(() -> {
-            Player now = host.player(id);
-            if (now != null) now.kick(Component.text(SORRY));
-        });
+    /** The warning names the home world and never the player. */
+    private void warnNowhere(HomeWorlds.Move move) {
+        host.warn("A player was disconnected because there was nowhere they may be sent. Home world \""
+                + move.wanted() + "\" can't be used, and no loaded lobby is open to their group.");
     }
 
     /**
@@ -189,14 +167,14 @@ public final class HomeWorldsListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
+        // A held player stays pending until Eviction's own quit handler, which also runs at MONITOR.
         UUID id = event.getPlayer().getUniqueId();
-        leaving.remove(id);
-        Pending.end(id);
+        if (!eviction.holds(id)) Pending.end(id);
     }
 
     /** Ends the pending state and sends the held join line, for where the player is now. Runs on the main thread. */
     private void release(UUID id) {
-        if (leaving.contains(id)) return;
+        if (eviction.holds(id)) return;
         Pending.end(id);
         Player player = host.player(id);
         if (player != null) host.announce(player);
@@ -204,6 +182,7 @@ public final class HomeWorldsListener implements Listener {
 
     private void checkAfterJoin(Player player, boolean alreadyPending) {
         UUID id = player.getUniqueId();
+        if (eviction.holds(id)) return;
         HomeWorlds.Move move = decide(player, player.getWorld().getName());
         if (move == null) {
             if (alreadyPending) release(id);
@@ -211,8 +190,8 @@ public final class HomeWorldsListener implements Listener {
         }
         Location to = spawnOf(move);
         if (to == null) {
-            markLeaving(id, move);
-            disconnectNextTick(id);
+            warnNowhere(move);
+            eviction.nextTick(id, Component.text(SORRY));
             return;
         }
         // A returning player who has to be moved is pending too, until the move is done (K832). Otherwise their join
@@ -223,17 +202,22 @@ public final class HomeWorldsListener implements Listener {
         player.teleportAsync(to).whenComplete((ok, error) -> host.nextTick(() -> {
             Player now = host.player(id);
             if (error == null && Boolean.TRUE.equals(ok)) {
-                if (now != null) tell(now, move);
+                if (now != null && !eviction.holds(id)) tell(now, move);
                 release(id);
-            } else {
+            } else if (now != null) {
                 // Fail closed: a player who must not stay here and couldn't be moved is sent off, never left in place.
                 host.warn("A home-worlds move on join didn't go through, so the player was disconnected instead of being left there.");
-                if (now != null) now.kick(Component.text(SORRY));
+                eviction.now(id, Component.text(SORRY));
             }
         }));
     }
 
-    /** A respawn can't be cancelled, so a player with nowhere to go keeps their respawn point and is disconnected. */
+    /**
+     * A respawn can't be cancelled, so a player with nowhere to go is held at once and disconnected on the next tick.
+     * The server saves where they are when they leave. If the world they died in is one they may be in, the respawn is
+     * pointed back there, so a forbidden world isn't saved. If neither world is allowed, the server's respawn point
+     * stands, because Posse has no allowed place to name. The join check looks at them again next time.
+     */
     @EventHandler(priority = EventPriority.HIGH)
     public void onRespawn(PlayerRespawnEvent event) {
         Player player = event.getPlayer();
@@ -241,8 +225,12 @@ public final class HomeWorldsListener implements Listener {
         if (move == null) return;
         Location to = spawnOf(move);
         if (to == null) {
-            markLeaving(player.getUniqueId(), move);
-            disconnectNextTick(player.getUniqueId());
+            World diedIn = player.getWorld();
+            if (host.world(diedIn.getName()) != null && decide(player, diedIn.getName()) == null) {
+                event.setRespawnLocation(diedIn.getSpawnLocation());
+            }
+            warnNowhere(move);
+            eviction.nextTick(player.getUniqueId(), Component.text(SORRY));
             return;
         }
         event.setRespawnLocation(to);
@@ -253,22 +241,23 @@ public final class HomeWorldsListener implements Listener {
     public void onWorldChange(PlayerChangedWorldEvent event) {
         Player player = event.getPlayer();
         // Next tick, so the teleport that caused this has finished before this one starts.
+        UUID id = player.getUniqueId();
         host.nextTick(() -> {
-            if (!player.isOnline()) return;
+            if (!player.isOnline() || eviction.holds(id)) return;
             HomeWorlds.Move move = decide(player, player.getWorld().getName());
             if (move == null) return;
             Location to = spawnOf(move);
             if (to == null) {
-                markLeaving(player.getUniqueId(), move);
-                player.kick(Component.text(SORRY));
+                warnNowhere(move);
+                eviction.now(id, Component.text(SORRY));
                 return;
             }
             player.teleportAsync(to).whenComplete((ok, error) -> host.nextTick(() -> {
                 if (error == null && Boolean.TRUE.equals(ok)) {
                     tell(player, move);
-                } else {
+                } else if (player.isOnline()) {
                     host.warn("A home-worlds move after a world change didn't go through, so the player was disconnected instead of being left there.");
-                    if (player.isOnline()) player.kick(Component.text(SORRY));
+                    eviction.now(id, Component.text(SORRY));
                 }
             }));
         });

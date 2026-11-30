@@ -98,6 +98,19 @@ public final class Reach {
         return sameWorld ? Why.CIRCLE_ONLY_WORLD : Why.NOT_SHARED;
     }
 
+    /**
+     * Whether {@code viewer} may see something about {@code to} that only circle-mates should, such as their place on a
+     * map. Only a shared circle or either side's posse.bypass counts. Standing in the same world doesn't, so players in
+     * different circles stay apart in every world. With no circles set up the rules are off. A pending player is seen
+     * by nobody and sees nobody else.
+     */
+    public boolean inSharedCircle(Subject viewer, Subject to) {
+        if (!active() || viewer.id().equals(to.id())) return true;
+        if (viewer.pending() || to.pending()) return false;
+        if (viewer.has(BYPASS) || to.has(BYPASS)) return true;
+        return sharedCircle(viewer, to) != null;
+    }
+
     /** The first circle both players are in, or null. */
     public String sharedCircle(Subject from, Subject to) {
         for (String circle : circles) {

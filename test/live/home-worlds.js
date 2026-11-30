@@ -1,5 +1,5 @@
-// Home worlds (D290) on one throwaway server: a rejoin and a respawn, plus the world-change safety net and a missing
-// fallback, and joining while paused. See README.md in this folder. Usage: node home-worlds.js <dir> <jar> <port>, relative to the work folder.
+// Home worlds (D290) on one throwaway server: a rejoin and a respawn, plus the world-change safety net, a missing
+// fallback, the lobby, a cancelled disconnect, and joining while paused. See README.md in this folder. Usage: node home-worlds.js <dir> <jar> <port>, relative to the work folder.
 // All names are made up. Run it with POSSE_SUITE=home-worlds.js test/live/run.sh <version>.
 const crypto = require('crypto');
 const { sleep, check, section, summary, Server, Bot } = require('./lib.js');
@@ -182,7 +182,7 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   const OFF = 'circles: [kids, adults]\npresence: reach\n';
   const GHOST = CONFIG.replace('kidland_nether]\n    fallback: kidland', 'kidland_nether, ghostland]\n    fallback: ghostland') + 'presence: reach\n';
   const SORRY = /join again/;
-  const WARN = /home-worlds fallback ghostland doesn't exist; a player who couldn't be placed was disconnected/;
+  const WARN = /nowhere they may be sent\. Home world "ghostland" can't be used/;
   /** A tp that may disconnect the player at once, so it only waits for the helper to say it ran. */
   const tp = async (n, w) => s.run(`mt tp ${n} ${w}`, new RegExp(`HRT tp ${n} ${w} (true|false)`), 8000);
   const gone = async (n, ms = 10000) => {
@@ -270,7 +270,7 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   await tp('X1', 'world');
   check('a player moved into the main world is disconnected', await gone('X1'), bots.X1.ended);
   check('and told to join again', SORRY.test(bots.X1.kicked || ''), bots.X1.kicked);
-  check('the log names the unloaded world', /home-worlds fallback station doesn't exist/.test(s.since(xm)));
+  check('the log names the unloaded world', /nowhere they may be sent\. Home world "station" can't be used/.test(s.since(xm)));
   await tryJoin('X1');
   check('and is disconnected again on rejoin', !!bots.X1.ended && SORRY.test(bots.X1.kicked || ''), bots.X1.kicked);
   saved = await savedWorld('X1');
@@ -282,7 +282,89 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   await join('K1');
   check('with the world back, the kid can join and is placed', (await waitWhere('K1', 'kidland')) === 'kidland', await where('K1'));
 
+  section('Lobby: used only when it is named, loaded and open to the player\'s group');
+  // The kids' fallback, ghostland, doesn't exist in any of these configs.
+  const lobbyConfig = (kids, extra = '') => `circles: [kids, adults]
+lobby-world: lobby
+home-worlds:
+  kids:
+    worlds: [${kids}]
+    fallback: ghostland
+  no-circle:
+    worlds: [station${extra}]
+    fallback: station
+presence: reach
+`;
+  const OPEN = lobbyConfig('kidland, lobby, ghostland', ', lobby');
+  const SHUT = lobbyConfig('kidland, ghostland');
+  /** Puts a player in a world with the rules off, then turns the given config on. */
+  const standIn = async (n, world, config) => {
+    s.writeConfig('config.yml', OFF);
+    await reload();
+    if (!bots[n] || bots[n].ended) await join(n);
+    await tp(n, world);
+    await sleep(1000);
+    s.writeConfig('config.yml', config);
+    await reload();
+  };
+  await standIn('K1', 'kidland', OPEN);
+  const lm = bots.K1.mark();
+  await tp('K1', 'grownups');
+  check('lobby open to kids: a kid with no usable home world is sent to the lobby', (await waitWhere('K1', 'lobby')) === 'lobby', await where('K1'));
+  check('and is not disconnected', !bots.K1.ended, bots.K1.kicked);
+  check('and is told they are in the lobby for now', await bots.K1.waitFor(/in lobby for now/, 4000, lm), bots.K1.lines(lm).slice(-3).join(' | '));
+  await standIn('K1', 'kidland', SHUT);
+  await tp('K1', 'grownups');
+  check('lobby not open to kids: disconnected, lobby or not', (await gone('K1')) && SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
+  await sleep(1500);
+  saved = await savedWorld('K1');
+  check('and never placed in the lobby', saved !== 'lobby', saved);
+  // A player in no circle follows the same rule, with the no-circle list.
+  await standIn('X1', 'grownups', OFF);
+  const ul = await s.run('mt unload station', /HRT unload station (true|false)/, 30000);
+  check('the station is unloaded', ul && ul[1] === 'true', ul && ul[0]);
+  s.writeConfig('config.yml', OPEN);
+  await reload();
+  await tp('X1', 'world');
+  check('lobby on the no-circle list: a player with no circle is sent there', (await waitWhere('X1', 'lobby')) === 'lobby' && !bots.X1.ended, await where('X1'));
+  s.writeConfig('config.yml', SHUT);
+  await reload();
+  await tp('X1', 'world');
+  check('lobby not on the no-circle list: disconnected', (await gone('X1')) && SORRY.test(bots.X1.kicked || ''), bots.X1.kicked);
+  await s.run('mt world station', /HRT world (station|FAILED)/, 60000);
+  // A named lobby that isn't loaded counts as no lobby. X1 was saved elsewhere, and nobody else is standing in it.
+  await standIn('K1', 'kidland', OFF);
+  const gl = await s.run('mt unload lobby', /HRT unload lobby (true|false)/, 30000);
+  check('the lobby is unloaded', gl && gl[1] === 'true', gl && gl[0]);
+  s.writeConfig('config.yml', OPEN);
+  await reload();
+  await tp('K1', 'grownups');
+  check('lobby named but not loaded: disconnected', (await gone('K1')) && SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
+  await s.run('mt world lobby', /HRT world (lobby|FAILED)/, 60000);
+
+  section('A disconnect another plugin cancels: the player is held until it goes through');
+  await standIn('K2', 'grownups', OFF);
+  await standIn('K1', 'kidland', OFF);
+  s.writeConfig('config.yml', GHOST.replace('presence: reach', 'presence: everyone'));
+  await reload();
+  await s.run('mt blockkick K1 true', /HRT blockkick set/, 5000);
+  const hold = s.mark(), heard = bots.K2.mark();
+  await tp('K1', 'grownups');
+  await sleep(2500);
+  check('the kick was cancelled, so the bot is still connected', !bots.K1.ended, bots.K1.ended);
+  check('the log says they are held', /A disconnect didn't go through/.test(s.since(hold)));
+  bots.K1.say('heldchat hello');
+  bots.K1.say('/msg K2 heldpm hello');
+  await sleep(2000);
+  check('held: their chat and private message reach nobody', !text('K2', /heldchat|heldpm/, heard), bots.K2.lines(heard).slice(-3).join(' | '));
+  const moved = await s.run('mt tp K1 kidland', /HRT tp K1 kidland (true|false)/, 8000);
+  check('held: a teleport is refused', moved && moved[1] === 'false', moved && moved[0]);
+  await s.run('mt blockkick K1 false', /HRT blockkick set/, 5000);
+  check('once the kick can go through, they are disconnected', await gone('K1'), bots.K1.ended);
+
   section('Off by default: with the section removed nothing moves');
+  await standIn('K1', 'kidland', OFF);
+  await standIn('X1', 'grownups', OFF);
   s.writeConfig('config.yml', 'circles: [kids, adults]\n');
   await reload();
   await s.run('mt tp K1 grownups', /HRT tp K1 grownups true/, 8000);
@@ -294,7 +376,7 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   const off = await s.run('posse status', /Home worlds: ([^\n]*)/, 5000);
   check('status says off', off && off[1] === 'off.', off && off[1]);
 
-  const errors = s.errors(m0).filter((l) => !/ghostland|home-worlds|didn't go through/.test(l));
+  const errors = s.errors(m0).filter((l) => !/ghostland|home-worlds|didn't go through|nowhere they may be sent/.test(l));
   check('no errors or exceptions in the log', errors.length === 0, errors.slice(0, 4).join(' || '));
 
   section('Paused at startup: only posse.bypass can join');
@@ -312,13 +394,19 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   await s.run('op P2', null);
   await tryJoin('P2');
   check('an operator without posse.bypass is refused too', refusal.test(bots.P2.kicked || ''), bots.P2.kicked);
-  const logged = (s.log.match(/A join was refused because Posse's config couldn't be read/g) || []).length;
+  const logged = (s.log.match(/A join was refused because Posse's safety rules aren't loaded/g) || []).length;
   check('refusals are logged, no more than once a minute', logged >= 1 && logged <= 2, logged);
   await s.run(`lp user ${uuid('B1')} permission set posse.bypass true`, null);
   await sleep(1500);
   await join('B1');
   await sleep(2000);
   check('a player with posse.bypass can join while paused', !bots.B1.ended && !bots.B1.kicked, bots.B1.kicked);
+  // Another plugin allowing the login again doesn't get a player in: the join is checked too.
+  const seen = bots.B1.mark();
+  await s.run('mt allowlogin P1', /HRT allowlogin set/, 5000);
+  await tryJoin('P1');
+  check('a login another plugin allowed again is disconnected at the join', !!bots.P1.ended && refusal.test(bots.P1.kicked || ''), bots.P1.kicked);
+  check('and nobody is shown a join or leave line for them', !text('B1', /P1 (joined|left) the game/, seen), bots.B1.lines(seen).slice(-3).join(' | '));
   s.writeConfig('config.yml', CONFIG);
   check('the fixed config reloads', /Reloaded/.test((await reload() || [''])[0]));
   await join('K1');

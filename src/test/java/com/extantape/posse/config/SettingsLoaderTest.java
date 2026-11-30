@@ -150,6 +150,65 @@ class SettingsLoaderTest {
     }
 
     @Test
+    void thereIsNoLobbyAndNoNoCircleListByDefault() {
+        SettingsLoader.Result r = load(HOME, null, null);
+        assertEquals("", r.settings().homeWorlds().lobby());
+        assertEquals(java.util.Set.of("station"), r.settings().homeWorlds().noCircleWorlds());
+        assertEquals("", load(null, null, null).settings().homeWorlds().lobby());
+        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+    }
+
+    @Test
+    void theShippedConfigNamesNoLobby() throws java.io.IOException {
+        try (java.io.InputStream in = SettingsLoader.class.getClassLoader().getResourceAsStream("config.yml")) {
+            String shipped = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(shipped.contains("\nlobby-world: \"\"\n"), "the default names no world");
+        }
+    }
+
+    @Test
+    void aLobbyAndANoCircleListAreRead() {
+        SettingsLoader.Result r = load("""
+                circles: [kids]
+                lobby-world: " hub "
+                home-worlds:
+                  kids: { worlds: [kidland, hub], fallback: kidland }
+                  no-circle: { worlds: [station, hub], fallback: station }
+                """, null, null);
+        assertTrue(r.ok(), r.errors().toString());
+        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+        assertEquals("hub", r.settings().homeWorlds().lobby());
+        assertEquals(java.util.Set.of("station", "hub"), r.settings().homeWorlds().noCircleWorlds());
+    }
+
+    @Test
+    void aLobbyThatIsNotTextAndABadNoCircleListAreErrors() {
+        for (String bad : java.util.List.of(
+                "circles: [kids]\nlobby-world: [hub]\n",
+                "circles: [kids]\nlobby-world: 3\n",
+                "circles: [kids]\nhome-worlds:\n  no-circle: { worlds: [], fallback: station }\n",
+                "circles: [kids]\nhome-worlds:\n  no-circle: { worlds: [hub], fallback: station }\n")) {
+            assertFalse(load(bad, null, null).ok(), bad);
+        }
+    }
+
+    @Test
+    void aLobbyThatCanNeverBeUsedIsAWarning() {
+        SettingsLoader.Result off = load("lobby-world: hub\n", null, null);
+        assertTrue(off.ok(), off.errors().toString());
+        assertTrue(off.warnings().toString().contains("lobby-world has no effect without home-worlds"),
+                off.warnings().toString());
+        SettingsLoader.Result closed = load("""
+                circles: [kids]
+                lobby-world: hub
+                home-worlds:
+                  kids: { worlds: [kidland], fallback: kidland }
+                """, null, null);
+        assertTrue(closed.ok(), closed.errors().toString());
+        assertTrue(closed.warnings().toString().contains("nobody will be sent there"), closed.warnings().toString());
+    }
+
+    @Test
     void bookAuthorsAreHiddenByDefault() {
         SettingsLoader.Result r = load(null, null, null);
         assertTrue(r.settings().bookAuthors().hide());

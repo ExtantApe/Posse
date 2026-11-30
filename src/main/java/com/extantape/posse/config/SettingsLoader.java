@@ -33,7 +33,7 @@ public final class SettingsLoader {
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]+");
     private static final Set<String> CONFIG_KEYS = Set.of("config-version", "circles", "circle-only-worlds",
             "world-groups", "dimension-suffixes", "private-message-commands", "reply-commands", "broadcast-commands",
-            "blocked-commands", "nobody-heard", "messages", "presence", "home-worlds", "book-authors");
+            "blocked-commands", "nobody-heard", "messages", "presence", "home-worlds", "lobby-world", "book-authors");
     private static final Set<String> FILTER_KEYS = Set.of("enabled", "check", "words", "allow", "mask-for-viewers");
 
     /** The result: settings to apply, or errors explaining why there are none. Warnings either way. */
@@ -150,7 +150,21 @@ public final class SettingsLoader {
         if (!presence.equals("everyone") && !presence.equals("reach")) errors.add(CONFIG + ": presence must be everyone or reach.");
         if (presence.equals("reach") && circles.isEmpty()) warnings.add(CONFIG + ": presence: reach has no effect until at least one circle is listed.");
 
-        com.extantape.posse.rules.HomeWorlds homeWorlds = homeWorlds(base, circles);
+        String lobby = "";
+        if (base.get("lobby-world") != null) {
+            if (base.isString("lobby-world")) lobby = base.getString("lobby-world").trim();
+            else errors.add(CONFIG + ": lobby-world must be a world name, or \"\" for none.");
+        }
+        com.extantape.posse.rules.HomeWorlds homeWorlds = homeWorlds(base, circles, lobby);
+        if (!lobby.isEmpty()) {
+            String named = lobby;
+            if (!homeWorlds.enabled()) {
+                warnings.add(CONFIG + ": lobby-world has no effect without home-worlds.");
+            } else if (!homeWorlds.noCircleWorlds().contains(named)
+                    && homeWorlds.byCircle().values().stream().noneMatch(e -> e.worlds().contains(named))) {
+                warnings.add(CONFIG + ": lobby-world isn't in any group's worlds in home-worlds, so nobody will be sent there.");
+            }
+        }
 
         String shownAs = base.contains("book-authors.shown-as") ? String.valueOf(base.get("book-authors.shown-as")).trim() : "Unknown";
         if (base.contains("book-authors.shown-as") && !base.isString("book-authors.shown-as")) errors.add(CONFIG + ": book-authors.shown-as must be text.");
@@ -167,7 +181,7 @@ public final class SettingsLoader {
     }
 
     /** The optional home-worlds section (D290). Every slip is an error: a half-read rule could leave a kid in the wrong world. */
-    private com.extantape.posse.rules.HomeWorlds homeWorlds(YamlConfiguration base, List<String> circles) {
+    private com.extantape.posse.rules.HomeWorlds homeWorlds(YamlConfiguration base, List<String> circles, String lobby) {
         if (!base.contains("home-worlds") || base.get("home-worlds") == null) return com.extantape.posse.rules.HomeWorlds.OFF;
         ConfigurationSection section = base.getConfigurationSection("home-worlds");
         if (section == null) {
@@ -185,7 +199,7 @@ public final class SettingsLoader {
             }
             boolean none = key.equals("no-circle");
             for (String sub : entry.getKeys(false)) {
-                if (!(sub.equals("fallback") || sub.equals("message") || (!none && sub.equals("worlds")))) {
+                if (!(sub.equals("fallback") || sub.equals("message") || sub.equals("worlds"))) {
                     warnings.add(CONFIG + ": " + where + "." + sub + " isn't a setting Posse uses, so it's ignored.");
                 }
             }
@@ -197,7 +211,17 @@ public final class SettingsLoader {
                 else errors.add(CONFIG + ": " + where + ".message must be text.");
             }
             if (none) {
-                if (!fallback.isEmpty()) noCircle = new com.extantape.posse.rules.HomeWorlds.Entry(Set.of(), fallback, message);
+                // The no-group list. Left out, it is just the fallback.
+                List<String> open = entry.contains("worlds") ? strings(CONFIG, entry, "worlds") : List.of();
+                if (entry.contains("worlds") && open.isEmpty()) {
+                    errors.add(CONFIG + ": " + where + ".worlds must list at least one world, or be left out.");
+                }
+                if (!fallback.isEmpty() && !open.isEmpty() && !open.contains(fallback)) {
+                    errors.add(CONFIG + ": " + where + ".fallback must be one of its worlds.");
+                }
+                if (!fallback.isEmpty()) {
+                    noCircle = new com.extantape.posse.rules.HomeWorlds.Entry(new LinkedHashSet<>(open), fallback, message);
+                }
                 continue;
             }
             String circle = key.toLowerCase(Locale.ROOT);
@@ -217,7 +241,7 @@ public final class SettingsLoader {
         if (circles.isEmpty() && !section.getKeys(false).isEmpty()) {
             errors.add(CONFIG + ": home-worlds needs at least one circle in circles. With none, nobody is in a circle and everyone would be sent to the no-circle world.");
         }
-        return new com.extantape.posse.rules.HomeWorlds(byCircle, noCircle);
+        return new com.extantape.posse.rules.HomeWorlds(byCircle, noCircle, lobby);
     }
 
     private String read(Path folder, String name) {

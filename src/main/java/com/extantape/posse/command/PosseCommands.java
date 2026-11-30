@@ -146,6 +146,7 @@ public final class PosseCommands {
         m.put("enabled", on);
         m.put("circles", on ? List.copyOf(home.byCircle().keySet()) : List.of());
         m.put("noCircle", on && home.noCircle() != null);
+        m.put("lobby", on ? home.lobby() : "");
         return m;
     }
 
@@ -155,6 +156,7 @@ public final class PosseCommands {
         List<String> parts = new ArrayList<>();
         home.byCircle().forEach((circle, e) -> parts.add(circle + " stays in " + e.worlds().size() + (e.worlds().size() == 1 ? " world" : " worlds") + ", else " + e.fallback()));
         if (home.noCircle() != null) parts.add("no circle waits in " + home.noCircle().fallback());
+        parts.add(home.lobby().isEmpty() ? "no lobby" : "lobby " + home.lobby());
         return String.join("; ", parts);
     }
 

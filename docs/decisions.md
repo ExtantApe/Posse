@@ -18,10 +18,15 @@ Owner decisions for HouseRules, newest first.
 
 ## 2026-11-30: Home worlds and a paused start fail closed (0.11.3)
 
-From the Trust and Safety design for these two gaps. This replaces the last sentence of the D290 entry of 2026-11-25 about a missing fallback.
+From the Trust and Safety design for these gaps, its safety review, and the owner's lobby rule. This replaces the last sentence of the D290 entry of 2026-11-25 about a missing fallback.
 
-- **A missing fallback disconnects.** A player who must leave a world and whose fallback isn't loaded is disconnected, on join, respawn and world change. No other world stands in, the main world included, because the main world may be one they must not be in. The design allowed moving them to the main world when their circle lists it; the build leaves that out, which is the stricter choice.
-- **A start with a config that can't be read refuses joins** without `posse.bypass`. When the config can't be read, Posse can't tell whether home worlds were set, so this applies to every server. There is no switch. A failed reload still keeps the rules that were working.
+- **The lobby rule** (owner, 2026-11-30, relayed by the Head of Games): "each server names its lobby. Posse sends the player there only if their group is allowed in it. If they aren't, or no lobby is set or loaded, they're disconnected. Players in no group follow the same rule using the no-group list. The main world is used only if it is that named, allowed lobby." It applies when a player has no usable home world. Posse never falls back to the main world's spawn in any other way, and never leaves the player where they are. The setting is `lobby-world`, empty by default.
+- **How it sits with the circle fallback.** The fallback stays the first choice when it's loaded. The lobby is used only when the fallback isn't loaded. A fallback that isn't one of the group's own worlds means disconnect, whatever the lobby is; the config loader already refuses that setup. The no-group list is `no-circle.worlds`, or only the no-circle fallback when there's no list.
+- **Who it covers.** The rule applies to players home worlds already governs. A player in a circle with no entry, or in no circle on a server with no `no-circle` entry, is still never moved, as in D290.
+- **A start with a config that can't be read refuses joins** without `posse.bypass`. The owner has confirmed this. When the config can't be read, Posse can't tell whether home worlds were set, so this applies to every server. There is no switch. A failed reload still keeps the rules that were working.
+- **A failed startup fails closed too.** The join check goes in first and no startup error escapes. If the check can't be registered, the server is shut down, because nothing would be left to keep players out.
+- **A disconnect must happen.** If another plugin cancels it, Posse keeps trying and holds the player until they've gone.
+- **Map dots and the like use a circles-only check.** `inSharedCircle` doesn't count the same world, so players in different circles never pass it. Chat keeps its own rule.
 
 ## 2026-11-14
 

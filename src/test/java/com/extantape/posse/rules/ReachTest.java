@@ -17,6 +17,48 @@ class ReachTest {
             Map.of("meadow", "home", "meadow_flat", "home"), List.of("_nether", "_the_end"));
 
     @Test
+    void circlesOnlyNeedsASharedCircleInEveryWorld() {
+        Subject red = player("a", "forest", circle("red"));
+        Subject red2 = player("b", "meadow", circle("red"));
+        Subject blue = player("c", "forest", circle("blue"));
+        Subject none = player("d", "forest");
+        assertTrue(reach.inSharedCircle(red, red2));
+        assertTrue(reach.inSharedCircle(red2, red));
+        assertTrue(reach.mayReach(red, blue), "chat still counts the same world");
+        assertFalse(reach.inSharedCircle(red, blue));
+        assertFalse(reach.inSharedCircle(blue, red));
+        assertTrue(reach.mayReach(red, none));
+        assertFalse(reach.inSharedCircle(red, none));
+        assertFalse(reach.inSharedCircle(none, player("e", "forest")));
+        assertFalse(reach.inSharedCircle(player("f", "hall"), player("g", "hall")));
+    }
+
+    @Test
+    void circlesOnlyCountsEitherSidesBypassAndYourself() {
+        Subject mod = player("mod", "meadow", Reach.BYPASS);
+        Subject blue = player("c", "forest", circle("blue"));
+        assertTrue(reach.inSharedCircle(mod, blue));
+        assertTrue(reach.inSharedCircle(blue, mod));
+        assertTrue(reach.inSharedCircle(blue, blue));
+    }
+
+    @Test
+    void circlesOnlyAllowsEveryoneWithNoCirclesConfigured() {
+        Reach off = new Reach(List.of(), Set.of("hall"), Map.of(), List.of("_nether"));
+        assertTrue(off.inSharedCircle(player("a", "one"), player("b", "two")));
+    }
+
+    @Test
+    void circlesOnlyShowsNothingToOrAboutSomeoneStillBeingPlaced() {
+        Subject waiting = Players.pending("w", "forest", circle("red"), Reach.BYPASS);
+        Subject red = player("a", "forest", circle("red"));
+        assertFalse(reach.inSharedCircle(waiting, red));
+        assertFalse(reach.inSharedCircle(red, waiting));
+        assertFalse(reach.inSharedCircle(player("mod", "forest", Reach.BYPASS), waiting));
+        assertTrue(reach.inSharedCircle(waiting, waiting));
+    }
+
+    @Test
     void noCirclesMeansVanilla() {
         Reach off = new Reach(List.of(), Set.of("hall"), Map.of(), List.of("_nether"));
         assertTrue(off.mayReach(player("a", "one"), player("b", "two")));

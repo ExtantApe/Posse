@@ -5,7 +5,8 @@ import org.bukkit.entity.Player;
 /**
  * Posse' answer to "may A reach B?", for other plugins. Get it from Bukkit's services manager:
  * {@code Bukkit.getServicesManager().load(ReachService.class)}. Safe to call from any thread.
- * Every answer follows the same rules as chat, including circles, circle-only worlds and posse.bypass.
+ * Answers follow the same rules as chat, including circles, circle-only worlds and posse.bypass, unless a method says
+ * it is stricter.
  */
 public interface ReachService {
     /** Whether anything {@code from} says or sends can reach {@code to}. Always true for the same player. */
@@ -29,4 +30,13 @@ public interface ReachService {
      * the main thread.
      */
     boolean mayKnow(Player viewer, java.util.UUID owner, String world);
+
+    /**
+     * Whether {@code viewer} may see something about {@code to} that only circle-mates should, such as their place on a
+     * minimap: a shared circle, or either side's posse.bypass. Stricter than {@link #mayReach}: standing in the same
+     * world doesn't count. True for the same player, and with no circles set up. False while Posse is paused, for
+     * another player while either one is still being placed, and if Posse can't work it out. Call it from the main
+     * thread. Added in 0.11.3.
+     */
+    boolean inSharedCircle(Player viewer, Player to);
 }
