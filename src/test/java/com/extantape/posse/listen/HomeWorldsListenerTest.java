@@ -39,9 +39,11 @@ class HomeWorldsListenerTest {
         final List<String> told = new ArrayList<>();
         final List<String> announced = new ArrayList<>();
         boolean paused;
-        String lobby = "";
+        String lobby = "station";
         /** The worlds kids may be in. */
-        Set<String> kidWorlds = Set.of("kidland", "kidland_nether");
+        Set<String> kidWorlds = Set.of("kidland", "kidland_nether", "station");
+        /** The lobby unloads straight after it's next looked up. */
+        boolean lobbyGoesAfterOneLook;
 
         Server() {
             for (World w : List.of(main, kidland, nether, grownups, station)) worlds.put(w.getName(), w);
@@ -54,7 +56,7 @@ class HomeWorldsListenerTest {
         @Override public HomeWorlds home() {
             if (paused) return null;
             Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-            by.put("kids", new HomeWorlds.Entry(kidWorlds, "kidland", null));
+            by.put("kids", new HomeWorlds.Entry(kidWorlds, null));
             return new HomeWorlds(by, null, lobby);
         }
 
@@ -63,7 +65,9 @@ class HomeWorldsListenerTest {
         }
 
         @Override public World world(String name) {
-            return worlds.get(name);
+            World found = worlds.get(name);
+            if (lobbyGoesAfterOneLook && name.equals(lobby)) worlds.remove(lobby);
+            return found;
         }
 
         @Override public void tell(Player player, String key, Map<String, String> vars) {
@@ -79,8 +83,9 @@ class HomeWorldsListenerTest {
     private final Eviction eviction = new Eviction(server);
     private final HomeWorldsListener listener = new HomeWorldsListener(server, eviction);
     private static final String KID = "posse.circle.kids";
-    private static final String NOWHERE = "A player was disconnected because there was nowhere they may be sent. "
-            + "Home world \"kidland\" can't be used, and no loaded lobby is open to their group.";
+    private static final String DISCONNECTED = "A player outside their home worlds was disconnected because ";
+    /** The warning when the named, allowed lobby isn't loaded. */
+    private static final String NOWHERE = DISCONNECTED + "the lobby \"station\" isn't loaded.";
 
     @AfterEach
     void forget() {
@@ -106,14 +111,18 @@ class HomeWorldsListenerTest {
         return event;
     }
 
-    /** Pending, nothing told, nothing announced, never moved anywhere, and the warning names the world only. */
+    /** Pending, nothing told, nothing announced, never moved anywhere, and the warning names the lobby only. */
     private void assertOnTheWayOut(Fakes.Someone s) {
+        assertOnTheWayOut(s, NOWHERE);
+    }
+
+    private void assertOnTheWayOut(Fakes.Someone s, String warning) {
         assertTrue(Pending.has(s.id), "pending before the kick, so no join or leave line goes out");
         assertTrue(s.teleports.isEmpty(), "never moved to a stand-in world");
         assertTrue(s.heard.isEmpty());
         assertTrue(server.told.isEmpty());
         assertTrue(server.announced.isEmpty());
-        assertEquals(List.of(NOWHERE), server.warnings);
+        assertEquals(List.of(warning), server.warnings);
     }
 
     private void assertKickedThenCleared(Fakes.Someone s) {
@@ -126,8 +135,8 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void joinWithNoFallbackIsPendingAtOnceAndKickedOnTheNextTick() {
-        server.worlds.remove("kidland");
+    void joinWithNoLobbyIsPendingAtOnceAndKickedOnTheNextTick() {
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         join(kit);
         assertOnTheWayOut(kit);
@@ -136,8 +145,8 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void joinInTheMainWorldWithNoFallbackIsNotLeftThere() {
-        server.worlds.remove("kidland");
+    void joinInTheMainWorldWithNoLobbyIsNotLeftThere() {
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", main, KID);
         join(kit);
         assertOnTheWayOut(kit);
@@ -145,8 +154,8 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void aFirstJoinWithNoFallbackIsDisconnectedAfterTheWait() {
-        server.worlds.remove("kidland");
+    void aFirstJoinWithNoLobbyIsDisconnectedAfterTheWait() {
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         kit.playedBefore = false;
         join(kit);
@@ -158,8 +167,8 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void aWorldChangeWithNoFallbackIsPendingThenKickedWithNothingTold() {
-        server.worlds.remove("kidland");
+    void aWorldChangeWithNoLobbyIsPendingThenKickedWithNothingTold() {
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         listener.onWorldChange(new PlayerChangedWorldEvent(kit.player, kidland));
         server.run();
@@ -168,8 +177,8 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void aRespawnWithNoFallbackKeepsItsPlaceAndKicksOnTheNextTick() {
-        server.worlds.remove("kidland");
+    void aRespawnWithNoLobbyKeepsItsPlaceAndKicksOnTheNextTick() {
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         PlayerRespawnEvent event = respawn(kit, grownups);
         assertEquals("grownups", event.getRespawnLocation().getWorld().getName(),
@@ -181,7 +190,7 @@ class HomeWorldsListenerTest {
 
     @Test
     void aRespawnWithNowhereToGoIsPointedBackAtAnAllowedDeathWorld() {
-        server.worlds.remove("kidland");
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", nether, KID);
         PlayerRespawnEvent event = respawn(kit, grownups);
         assertEquals("kidland_nether", event.getRespawnLocation().getWorld().getName());
@@ -192,7 +201,7 @@ class HomeWorldsListenerTest {
 
     @Test
     void aRespawnKickSkipsSomeoneWhoHasAlreadyLeft() {
-        server.worlds.remove("kidland");
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         respawn(kit, grownups);
         quit(kit);
@@ -207,7 +216,7 @@ class HomeWorldsListenerTest {
         kit.teleport = new CompletableFuture<>();
         kit.kickCancelled = true;
         join(kit);
-        server.worlds.remove("kidland");
+        server.worlds.remove("station");
         respawn(kit, grownups);
         server.run();
         kit.teleport.complete(true);
@@ -219,13 +228,14 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void whenTheFallbackExistsTheyAreMovedToldAndAnnounced() {
+    void whenTheLobbyIsOpenTheyAreMovedThereToldAndAnnounced() {
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         join(kit);
         assertTrue(Pending.has(kit.id));
         server.run();
-        assertEquals("kidland", kit.teleports.getFirst().getWorld().getName());
-        assertEquals(List.of("home-moved"), server.told);
+        assertEquals("station", kit.teleports.getFirst().getWorld().getName(),
+                "the lobby, although their own worlds are loaded");
+        assertEquals(List.of("home-lobby"), server.told);
         assertEquals(List.of("Kit"), server.announced);
         assertFalse(Pending.has(kit.id));
         assertTrue(kit.kicks.isEmpty());
@@ -233,11 +243,12 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void whenTheFallbackExistsARespawnIsSentThere() {
+    void aRespawnAndAWorldChangeGoToTheLobbyToo() {
         Fakes.Someone kit = server.join("Kit", grownups, KID);
-        PlayerRespawnEvent event = respawn(kit, grownups);
-        assertEquals("kidland", event.getRespawnLocation().getWorld().getName());
+        assertEquals("station", respawn(kit, grownups).getRespawnLocation().getWorld().getName());
+        listener.onWorldChange(new PlayerChangedWorldEvent(kit.player, kidland));
         server.run();
+        assertEquals("station", kit.teleports.getFirst().getWorld().getName());
         assertTrue(kit.kicks.isEmpty());
     }
 
@@ -272,8 +283,8 @@ class HomeWorldsListenerTest {
     }
 
     @Test
-    void someoneTheRulesDoNotCoverIsLeftAloneEvenWithNoFallback() {
-        server.worlds.remove("kidland");
+    void someoneTheRulesDoNotCoverIsLeftAloneEvenWithNoLobby() {
+        server.worlds.remove("station");
         Fakes.Someone ada = server.join("Ada", grownups);
         join(ada);
         respawn(ada, grownups);
@@ -283,63 +294,40 @@ class HomeWorldsListenerTest {
         assertFalse(Pending.has(ada.id));
     }
 
-    /** Names a lobby kids may be in. */
-    private void openLobby() {
-        server.lobby = "station";
-        server.kidWorlds = Set.of("kidland", "kidland_nether", "station");
-    }
-
-    @Test
-    void aJoinWithNoHomeWorldGoesToAnAllowedLobby() {
-        openLobby();
-        server.worlds.remove("kidland");
+    /** Their own worlds are loaded and allowed throughout, and are never somewhere they're sent. */
+    private void assertDisconnectedOnJoinBecause(String why) {
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         join(kit);
-        server.run();
-        assertEquals("station", kit.teleports.getFirst().getWorld().getName());
-        assertEquals(List.of("home-lobby"), server.told);
-        assertEquals(List.of("Kit"), server.announced);
-        assertTrue(kit.kicks.isEmpty());
-        assertTrue(server.warnings.isEmpty());
+        assertOnTheWayOut(kit, DISCONNECTED + why + ".");
+        assertKickedThenCleared(kit);
     }
 
     @Test
-    void aRespawnAndAWorldChangeUseTheLobbyToo() {
-        openLobby();
-        server.worlds.remove("kidland");
-        Fakes.Someone kit = server.join("Kit", grownups, KID);
-        assertEquals("station", respawn(kit, grownups).getRespawnLocation().getWorld().getName());
-        listener.onWorldChange(new PlayerChangedWorldEvent(kit.player, kidland));
-        server.run();
-        assertEquals("station", kit.teleports.getFirst().getWorld().getName());
-        assertTrue(kit.kicks.isEmpty());
+    void withNoLobbySetTheyAreDisconnected() {
+        server.lobby = "";
+        assertDisconnectedOnJoinBecause("no lobby-world is set");
     }
 
     @Test
     void aLobbyTheirGroupMayNotBeInDisconnects() {
-        server.lobby = "station";
-        server.worlds.remove("kidland");
-        Fakes.Someone kit = server.join("Kit", grownups, KID);
-        join(kit);
-        assertOnTheWayOut(kit);
-        assertKickedThenCleared(kit);
+        server.kidWorlds = Set.of("kidland", "kidland_nether");
+        assertDisconnectedOnJoinBecause("the lobby \"station\" isn't open to their group");
     }
 
     @Test
     void aLobbyThatIsNotLoadedDisconnects() {
-        openLobby();
-        server.worlds.remove("kidland");
         server.worlds.remove("station");
-        Fakes.Someone kit = server.join("Kit", grownups, KID);
-        join(kit);
-        assertOnTheWayOut(kit);
-        assertKickedThenCleared(kit);
+        assertDisconnectedOnJoinBecause("the lobby \"station\" isn't loaded");
     }
 
     @Test
-    void aMoveToTheLobbyThatDoesNotGoThroughDisconnects() {
-        openLobby();
-        server.worlds.remove("kidland");
+    void aLobbyThatGoesAfterTheDecisionDisconnects() {
+        server.lobbyGoesAfterOneLook = true;
+        assertDisconnectedOnJoinBecause("the lobby \"station\" isn't loaded");
+    }
+
+    @Test
+    void aMoveToTheLobbyThatDoesNotGoThroughTellsThemNothing() {
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         kit.teleport = CompletableFuture.completedFuture(false);
         join(kit);
@@ -351,7 +339,7 @@ class HomeWorldsListenerTest {
 
     @Test
     void aCancelledKickKeepsThemHeldAndIsTriedAgainUntilTheyHaveGone() {
-        server.worlds.remove("kidland");
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         kit.kickCancelled = true;
         join(kit);
@@ -375,12 +363,12 @@ class HomeWorldsListenerTest {
 
     @Test
     void aHeldPlayerIsNotCheckedOrReleasedAgain() {
-        server.worlds.remove("kidland");
+        server.worlds.remove("station");
         Fakes.Someone kit = server.join("Kit", grownups, KID);
         kit.kickCancelled = true;
         join(kit);
         server.run();
-        server.worlds.put("kidland", kidland);
+        server.worlds.put("station", station);
         listener.onWorldChange(new PlayerChangedWorldEvent(kit.player, kidland));
         join(kit);
         server.run();

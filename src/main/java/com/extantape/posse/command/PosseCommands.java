@@ -154,10 +154,16 @@ public final class PosseCommands {
     static String homeWorldsSummary(HomeWorlds home) {
         if (home == null || !home.enabled()) return "off";
         List<String> parts = new ArrayList<>();
-        home.byCircle().forEach((circle, e) -> parts.add(circle + " stays in " + e.worlds().size() + (e.worlds().size() == 1 ? " world" : " worlds") + ", else " + e.fallback()));
-        if (home.noCircle() != null) parts.add("no circle waits in " + home.noCircle().fallback());
-        parts.add(home.lobby().isEmpty() ? "no lobby" : "lobby " + home.lobby());
+        home.byCircle().forEach((circle, e) -> parts.add(circle + " may be in " + worlds(e.worlds().size())));
+        if (home.noCircle() != null) parts.add("no circle may be in " + worlds(home.noCircleWorlds().size()));
+        parts.add(home.lobby().isEmpty()
+                ? "no lobby, so anyone outside those worlds is disconnected"
+                : "anyone outside those worlds goes to the lobby " + home.lobby() + " if their group may be there, and is disconnected if not");
         return String.join("; ", parts);
+    }
+
+    private static String worlds(int count) {
+        return count + (count == 1 ? " world" : " worlds");
     }
 
     /** Tells the player their circles and who online can hear them. Also the answer to /list while presence is limited. */

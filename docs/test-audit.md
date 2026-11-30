@@ -5,19 +5,20 @@ Kept by this repo's owning session (Minecraft: Plugins Lead), per `~/Code/CLAUDE
 
 ## 2026-11-30: home worlds and a paused start fail closed (0.11.3)
 
-All rows are fail-closed checks. The 214 unit tests pass. **The bot checks are written and have not been run on any server.**
+All rows are fail-closed checks. The 205 unit tests pass. **The bot checks are written and have not been run on any server.**
 
 | Fail-closed promise | Covered by |
 | --- | --- |
-| A fallback that isn't loaded never leads to the main world: disconnect for a player in a disallowed world, one already in the main world, one with no circle, and with nothing loaded; with several circles only the first entry's fallback counts; a loaded fallback moves as before | unit `HomeWorldsTest` |
-| Lobby: used only when named, loaded and in the group's worlds (the no-circle list for no circle); not named, not loaded or not allowed disconnects; the main world only as that lobby; a fallback outside the group's worlds disconnects even with a good lobby; a loaded fallback comes first | unit `HomeWorldsTest`, `HomeWorldsListenerTest`; bot `home-worlds.js`, "Lobby" |
-| `lobby-world` and `no-circle.worlds`: default empty, wrong types and an empty list or one without the fallback are errors, a lobby that can never be used warns | unit `SettingsLoaderTest` |
+| D368: outside their worlds, a player goes to the lobby or is disconnected. No other allowed world stands in, loaded or not; with several circles any of their lists may allow the lobby; the same for no circle with the no-circle list | unit `HomeWorldsTest`; bot `home-worlds.js`, rejoin, respawn, safety net and first join |
+| Lobby not set, not loaded or not in the group's worlds disconnects, each with its own reason; the main world only as that named, allowed lobby | unit `HomeWorldsTest`, `HomeWorldsListenerTest`; bot `home-worlds.js`, "Lobby" |
+| `lobby-world` and `no-circle.worlds`: default empty, wrong types and an empty or missing list are errors; no lobby, or a lobby missing from a list, warns; an old `fallback` loads with a warning, is never a destination and hides that entry's message | unit `SettingsLoaderTest` |
 | Join: pending at once, nothing told, no join line, kicked on the next tick | unit `HomeWorldsListenerTest`; bot "(rejoin)" and "already standing in the main world" |
 | World change: pending, then kicked, nothing told, no leave line | unit; bot "(world change)" |
 | Respawn: pending, kicked on the next tick; the respawn points back at an allowed death world, and is left alone when there is none | unit; bot "(respawn)" (disconnect only) |
-| A fallback that is really unloaded disconnects, and the player is not saved in another world | bot "A fallback world that really is unloaded" |
+| A lobby that is really unloaded disconnects, and the player is not saved in another world | bot "A lobby that really is unloaded" |
+| An old `fallback` line on a running server warns, and the player goes to the lobby | unit `SettingsLoaderTest`; bot "Lobby" |
 | A teleport that returns false or ends in an error, or a world gone by teleport time, disconnects | unit; bot "Failed delayed move" (false only) |
-| The warning names the missing world and no player; `posse status` warns beforehand | bot |
+| The warning says why, names the lobby at most and no player; `posse status` warns beforehand | unit `HomeWorldsListenerTest`; bot |
 | A cancelled kick: tried again until the player has gone, warned once, no second round, an old retry does nothing after a rejoin; the held player's events are cancelled and no leave line goes out | unit `EvictionTest` (every handler's presence and priority; movement and teleport driven) and `HomeWorldsListenerTest`; bot `home-worlds.js`, "A disconnect another plugin cancels" (stays connected, chat and `/msg` reach nobody, teleport refused, gone once allowed) |
 | Paused at startup: refused without `posse.bypass` (operators and `posse.admin` too), a permission check that throws refuses, another plugin's refusal is kept, the log is once a minute and names nobody | unit `PausedLoginGateTest`; bot `home-worlds.js` "Paused at startup", `suite.js` "Config: broken at startup", `reach-leaks.js` paused part |
 | A login another plugin allowed again is caught at join: held at once, join line dropped, disconnected, retried if cancelled | unit `PausedLoginGateTest`; bot `home-worlds.js`, "Paused at startup" with `/mt allowlogin` |

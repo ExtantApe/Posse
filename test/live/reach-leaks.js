@@ -13,12 +13,12 @@ const [dir, jar, port] = process.argv.slice(2);
 const CONFIG = `circles: [kids, adults]
 circle-only-worlds: [station]
 presence: reach
+lobby-world: kidland
 home-worlds:
   kids:
     worlds: [kidland]
-    fallback: kidland
   no-circle:
-    fallback: station
+    worlds: [station]
 `;
 // K = kids' circle, A = adults', V = both, M = an adult moderator with posse.bypass, X = no circle, waiting in the station.
 const PEOPLE = {

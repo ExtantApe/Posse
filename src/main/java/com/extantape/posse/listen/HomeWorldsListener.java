@@ -109,7 +109,7 @@ public final class HomeWorldsListener implements Listener {
         return home.decide(host.reach(), who, atWorld, w -> host.world(w) != null);
     }
 
-    /** The spawn to send the player to, or null if there is none: a disconnect, or a world that has gone since. */
+    /** The spawn to send the player to, or null if there is none: a disconnect, or a lobby that has gone since. */
     private Location spawnOf(HomeWorlds.Move move) {
         if (move.disconnect()) return null;
         World world = host.world(move.world());
@@ -117,21 +117,16 @@ public final class HomeWorldsListener implements Listener {
     }
 
     private void tell(Player player, HomeWorlds.Move move) {
-        String key = switch (move.kind()) {
-            case NO_CIRCLE -> "home-waiting";
-            case LOBBY -> "home-lobby";
-            default -> "home-moved";
-        };
+        String key = move.kind() == HomeWorlds.Kind.NO_CIRCLE ? "home-waiting" : "home-lobby";
         Map<String, String> vars = Map.of("world", move.world());
         if (move.message() != null) {
             if (!move.message().isBlank()) player.sendMessage(Messages.parse(move.message(), vars));
         } else host.tell(player, key, vars);
     }
 
-    /** The warning names the home world and never the player. */
+    /** The warning says what stopped the move, naming a world at most and never the player. */
     private void warnNowhere(HomeWorlds.Move move) {
-        host.warn("A player was disconnected because there was nowhere they may be sent. Home world \""
-                + move.wanted() + "\" can't be used, and no loaded lobby is open to their group.");
+        host.warn("A player outside their home worlds was disconnected because " + move.asDisconnect().why() + ".");
     }
 
     /**

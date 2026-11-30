@@ -61,13 +61,13 @@ class PendingTest {
     @Test
     void homeWorldsOnlyWaitsForPlayersItCanMove() {
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), "kidland", null));
+        by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), null));
         HomeWorlds home = new HomeWorlds(by, null);
         assertTrue(home.governs(reach, player("Kit", "main", circle("kids"))));
         assertFalse(home.governs(reach, player("Ada", "main", circle("adults"))));
         assertFalse(home.governs(reach, player("Vee", "main", circle("kids"), circle("adults"))));
         assertFalse(home.governs(reach, player("New", "main")));
-        HomeWorlds withStation = new HomeWorlds(by, new HomeWorlds.Entry(Set.of(), "station", null));
+        HomeWorlds withStation = new HomeWorlds(by, new HomeWorlds.Entry(Set.of("station"), null));
         assertTrue(withStation.governs(reach, player("New", "main")));
         assertFalse(HomeWorlds.OFF.governs(reach, player("Kit", "main", circle("kids"))));
     }

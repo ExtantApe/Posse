@@ -13,6 +13,7 @@ import static com.extantape.posse.rules.Players.player;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HomeWorldsTest {
@@ -20,31 +21,60 @@ class HomeWorldsTest {
     private static final Predicate<String> EXISTS = WORLDS::contains;
     private static final Reach REACH = new Reach(List.of("kids", "adults"), Set.of(), Map.of(), List.of("_nether", "_the_end"));
 
+    /** Kids may be in their own worlds or the station, people with no circle only the station. The station is the lobby. */
     private static HomeWorlds configured() {
+        return withLobby("station");
+    }
+
+    private static HomeWorlds withLobby(String lobby) {
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "kidland_nether", "kidland_the_end"), "kidland", "Hello kid"));
-        return new HomeWorlds(by, new HomeWorlds.Entry(Set.of(), "station", null));
+        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "kidland_nether", "kidland_the_end", "station"), "Hello kid"));
+        return new HomeWorlds(by, new HomeWorlds.Entry(Set.of("station"), "Wait here"), lobby);
     }
 
     private static HomeWorlds.Move decide(HomeWorlds h, Subject s) {
         return h.decide(REACH, s, s.world(), EXISTS);
     }
 
+    private static HomeWorlds.Move without(HomeWorlds h, Subject s, String... missing) {
+        Set<String> gone = Set.of(missing);
+        return h.decide(REACH, s, s.world(), w -> EXISTS.test(w) && !gone.contains(w));
+    }
+
+    private static void assertDisconnect(HomeWorlds.Move m, String why) {
+        assertEquals(HomeWorlds.Kind.DISCONNECT, m.kind());
+        assertTrue(m.disconnect());
+        assertNull(m.world(), "a disconnect names no world to send them to");
+        assertNull(m.message());
+        assertEquals(why, m.why());
+    }
+
+    private static final String UNSET = "no lobby-world is set";
+
+    private static String closed(String lobby) {
+        return "the lobby \"" + lobby + "\" isn't open to their group";
+    }
+
+    private static String unloaded(String lobby) {
+        return "the lobby \"" + lobby + "\" isn't loaded";
+    }
+
     @Test
     void aKidInAKidsWorldStays() {
-        for (String w : List.of("kidland", "kidland_nether", "kidland_the_end")) {
+        for (String w : List.of("kidland", "kidland_nether", "kidland_the_end", "station")) {
             assertNull(decide(configured(), player("Kit", w, circle("kids"))), w);
         }
     }
 
     @Test
-    void aKidInTheAdultsWorldTheStationOrACaveIsMovedToTheirFallback() {
-        for (String w : List.of("grownups", "station", "cave", "main")) {
+    void aKidOutsideTheirWorldsGoesToTheLobbyAlthoughTheirOtherWorldsAreLoaded() {
+        for (String w : List.of("grownups", "cave", "main")) {
             HomeWorlds.Move m = decide(configured(), player("Kit", w, circle("kids")));
-            assertEquals("kidland", m.world(), w);
+            assertEquals("station", m.world(), w);
             assertFalse(m.disconnect());
-            assertEquals(HomeWorlds.Kind.CIRCLE, m.kind());
+            assertEquals(HomeWorlds.Kind.LOBBY, m.kind());
             assertEquals("Hello kid", m.message());
+            assertNull(m.why());
         }
     }
 
@@ -61,87 +91,86 @@ class HomeWorldsTest {
     }
 
     @Test
-    void someoneWithNoCircleGoesToTheStationUnlessAlreadyThere() {
+    void someoneWithNoCircleGoesToTheLobbyUnlessAlreadyInAWorldOnTheirList() {
         HomeWorlds.Move m = decide(configured(), player("New", "grownups"));
         assertEquals("station", m.world());
         assertEquals(HomeWorlds.Kind.NO_CIRCLE, m.kind());
-        assertNull(m.message());
+        assertEquals("Wait here", m.message());
         assertNull(decide(configured(), player("New", "station")));
     }
 
-    private static Predicate<String> without(String world) {
-        return w -> !w.equals(world) && EXISTS.test(w);
-    }
-
-    private static void assertDisconnect(HomeWorlds.Move m, String wanted) {
-        assertEquals(HomeWorlds.Kind.DISCONNECT, m.kind());
-        assertTrue(m.disconnect());
-        assertNull(m.world(), "a disconnect names no world to send them to");
-        assertEquals(wanted, m.wanted());
-    }
-
     @Test
-    void aMissingFallbackDisconnectsAKidWhereverTheyAreThatIsNotAllowed() {
-        for (String w : List.of("grownups", "station", "cave")) {
-            assertDisconnect(configured().decide(REACH, player("Kit", w, circle("kids")), w, without("kidland")), "kidland");
+    void withNoLobbySetEveryoneOutsideTheirWorldsIsDisconnected() {
+        for (String none : new String[]{"", null}) {
+            assertDisconnect(decide(withLobby(none), player("Kit", "grownups", circle("kids"))), UNSET);
+            assertDisconnect(decide(withLobby(none), player("New", "kidland")), UNSET);
         }
     }
 
     @Test
-    void aMissingFallbackDisconnectsAKidAlreadyInTheMainWorld() {
-        assertDisconnect(configured().decide(REACH, player("Kit", "main", circle("kids")), "main", without("kidland")), "kidland");
+    void aLobbyTheirGroupMayNotBeInDisconnects() {
+        assertDisconnect(decide(withLobby("grownups"), player("Kit", "main", circle("kids"))), closed("grownups"));
+        // Open to kids, and not on the no-circle list.
+        assertDisconnect(decide(withLobby("kidland"), player("New", "main")), closed("kidland"));
     }
 
     @Test
-    void aMissingFallbackLeavesAKidInAnotherAllowedWorld() {
-        assertNull(configured().decide(REACH, player("Kit", "kidland_nether", circle("kids")), "kidland_nether", without("kidland")));
+    void aLobbyThatIsNotLoadedDisconnectsAndNoOtherAllowedWorldStandsIn() {
+        assertDisconnect(without(configured(), player("Kit", "grownups", circle("kids")), "station"), unloaded("station"));
+        assertDisconnect(without(configured(), player("New", "grownups"), "station"), unloaded("station"));
+        assertDisconnect(configured().decide(REACH, player("Kit", "main", circle("kids")), "main", w -> false),
+                unloaded("station"));
     }
 
     @Test
-    void aMissingNoCircleFallbackDisconnectsSomeoneWithNoCircle() {
-        for (String w : List.of("grownups", "main")) {
-            assertDisconnect(configured().decide(REACH, player("New", w), w, without("station")), "station");
-        }
+    void someoneAlreadyInAnAllowedWorldStaysWhateverTheLobbyIsDoing() {
+        assertNull(without(configured(), player("Kit", "kidland_nether", circle("kids")), "station"));
+        assertNull(decide(withLobby(""), player("Kit", "kidland", circle("kids"))));
+        assertNull(decide(withLobby(""), player("New", "station")));
     }
 
     @Test
-    void withNoWorldLoadedAtAllTheAnswerIsStillDisconnect() {
-        assertDisconnect(configured().decide(REACH, player("Kit", "main", circle("kids")), "main", w -> false), "kidland");
+    void theNoCircleListMayHoldSeveralWorlds() {
+        HomeWorlds two = new HomeWorlds(Map.of(), new HomeWorlds.Entry(Set.of("cave", "station"), null), "station");
+        assertNull(decide(two, player("New", "cave")));
+        assertEquals("station", decide(two, player("New", "main")).world());
     }
 
     @Test
-    void withSeveralCirclesTheFirstEntrysFallbackIsTheOnlyOneUsed() {
+    void theMainWorldIsUsedOnlyWhenItIsTheNamedAllowedLobby() {
+        assertDisconnect(decide(withLobby(""), player("Kit", "grownups", circle("kids"))), UNSET);
+        assertDisconnect(decide(withLobby("main"), player("Kit", "grownups", circle("kids"))), closed("main"));
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), "kidland", null));
-        by.put("adults", new HomeWorlds.Entry(Set.of("grownups"), "grownups", null));
-        HomeWorlds both = new HomeWorlds(by, null);
-        Subject vee = player("Vee", "cave", circle("adults"), circle("kids"));
-        assertEquals("kidland", both.decide(REACH, vee, "cave", EXISTS).world());
-        // The second entry's fallback exists, and still doesn't stand in for the first one's.
-        assertDisconnect(both.decide(REACH, vee, "cave", without("kidland")), "kidland");
+        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "main"), null));
+        HomeWorlds mainIsLobby = new HomeWorlds(by, null, "main");
+        assertEquals("main", decide(mainIsLobby, player("Kit", "grownups", circle("kids"))).world());
     }
 
     @Test
-    void aMoveTurnedIntoADisconnectKeepsTheWorldItWanted() {
-        HomeWorlds.Move move = decide(configured(), player("Kit", "grownups", circle("kids")));
-        assertFalse(move.disconnect());
-        assertDisconnect(move.asDisconnect(), "kidland");
-    }
-
-    @Test
-    void aKidWhoHoldsOnlyKidsCirclesAcrossTwoEntriesMayBeInEitherSet() {
+    void aKidWhoHoldsOnlyKidsCirclesAcrossTwoEntriesMayBeInEitherSetAndInTheLobbyEitherOpens() {
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), "kidland", null));
-        by.put("adults", new HomeWorlds.Entry(Set.of("grownups"), "grownups", null));
-        HomeWorlds both = new HomeWorlds(by, null);
+        by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), "First line"));
+        by.put("adults", new HomeWorlds.Entry(Set.of("grownups", "station"), "Second line"));
+        HomeWorlds both = new HomeWorlds(by, null, "station");
         assertNull(decide(both, player("Vee", "grownups", circle("kids"), circle("adults"))));
-        assertEquals("kidland", decide(both, player("Vee", "cave", circle("kids"), circle("adults"))).world());
+        HomeWorlds.Move m = decide(both, player("Vee", "cave", circle("adults"), circle("kids")));
+        assertEquals("station", m.world());
+        assertEquals("First line", m.message(), "the entry listed first in the config");
+        assertDisconnect(decide(both, player("Kit", "cave", circle("kids"))), closed("station"));
+    }
+
+    @Test
+    void aMoveTurnedIntoADisconnectSaysTheLobbyIsNotLoaded() {
+        HomeWorlds.Move move = decide(configured(), player("Kit", "grownups", circle("kids")));
+        assertDisconnect(move.asDisconnect(), unloaded("station"));
+        HomeWorlds.Move none = decide(withLobby(""), player("Kit", "grownups", circle("kids")));
+        assertSame(none, none.asDisconnect());
     }
 
     @Test
     void theRespawnPointIsCheckedNotTheCurrentWorld() {
         Subject kid = player("Kit", "kidland", circle("kids"));
-        assertEquals("kidland", configured().decide(REACH, kid, "grownups", EXISTS).world());
+        assertEquals("station", configured().decide(REACH, kid, "grownups", EXISTS).world());
     }
 
     @Test
@@ -168,120 +197,21 @@ class HomeWorldsTest {
         assertEquals(0, HomeWorlds.joinDelayTicks(true));
     }
 
-    /** Kids may use their own world or the station; people in no circle the cave, where they wait, or the station. */
-    private static HomeWorlds withLobby(String lobby) {
-        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "station"), "kidland", "Hello kid"));
-        return new HomeWorlds(by, new HomeWorlds.Entry(Set.of("cave", "station"), "cave", "Wait here"), lobby);
-    }
-
-    private static HomeWorlds.Move without(HomeWorlds h, Subject s, String... missing) {
-        Set<String> gone = Set.of(missing);
-        return h.decide(REACH, s, s.world(), w -> EXISTS.test(w) && !gone.contains(w));
-    }
-
-    @Test
-    void theLobbyIsNotUsedWhileTheHomeWorldIsLoaded() {
-        assertEquals("kidland", decide(withLobby("station"), player("Kit", "grownups", circle("kids"))).world());
-    }
-
-    @Test
-    void withNoHomeWorldAnAllowedLoadedLobbyTakesThemWithoutTheEntrysOwnLine() {
-        HomeWorlds.Move m = without(withLobby("station"), player("Kit", "grownups", circle("kids")), "kidland");
-        assertEquals("station", m.world());
-        assertEquals("kidland", m.wanted());
-        assertEquals(HomeWorlds.Kind.LOBBY, m.kind());
-        assertNull(m.message());
-        assertFalse(m.disconnect());
-    }
-
-    @Test
-    void someoneAlreadyInTheAllowedLobbyStays() {
-        assertNull(without(withLobby("station"), player("Kit", "station", circle("kids")), "kidland"));
-        assertNull(without(withLobby("station"), player("New", "station"), "cave"));
-    }
-
-    @Test
-    void aLobbyTheirGroupMayNotBeInDisconnects() {
-        assertDisconnect(without(withLobby("grownups"), player("Kit", "main", circle("kids")), "kidland"), "kidland");
-        assertDisconnect(without(withLobby("kidland"), player("New", "main"), "cave"), "cave");
-    }
-
-    @Test
-    void aLobbyThatIsNotLoadedDisconnects() {
-        assertDisconnect(without(withLobby("station"), player("Kit", "grownups", circle("kids")), "kidland", "station"), "kidland");
-        assertDisconnect(without(withLobby("station"), player("New", "grownups"), "cave", "station"), "cave");
-    }
-
-    @Test
-    void withNoLobbyNamedAMissingHomeWorldDisconnects() {
-        for (String none : new String[]{"", null}) {
-            assertDisconnect(without(withLobby(none), player("Kit", "grownups", circle("kids")), "kidland"), "kidland");
-        }
-    }
-
-    @Test
-    void peopleInNoCircleFollowTheSameRuleUsingTheirOwnList() {
-        HomeWorlds.Move m = without(withLobby("station"), player("New", "grownups"), "cave");
-        assertEquals("station", m.world());
-        assertEquals(HomeWorlds.Kind.LOBBY, m.kind());
-    }
-
-    @Test
-    void aNoCircleListLetsThemStayInAnyWorldOnIt() {
-        assertNull(decide(withLobby(""), player("New", "station")));
-        assertNull(decide(withLobby(""), player("New", "cave")));
-        assertEquals("cave", decide(withLobby(""), player("New", "main")).world());
-    }
-
-    @Test
-    void theMainWorldIsUsedOnlyWhenItIsTheNamedAllowedLobby() {
-        assertDisconnect(without(withLobby(""), player("Kit", "grownups", circle("kids")), "kidland"), "kidland");
-        assertDisconnect(without(withLobby("main"), player("Kit", "grownups", circle("kids")), "kidland"), "kidland");
-        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "main"), "kidland", null));
-        HomeWorlds mainIsLobby = new HomeWorlds(by, null, "main");
-        assertEquals("main", without(mainIsLobby, player("Kit", "grownups", circle("kids")), "kidland").world());
-    }
-
-    @Test
-    void aHomeWorldTheGroupMayNotBeInDisconnectsEvenWithAnAllowedLobby() {
-        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("station"), "kidland", null));
-        HomeWorlds wrong = new HomeWorlds(by, null, "station");
-        assertDisconnect(decide(wrong, player("Kit", "grownups", circle("kids"))), "kidland");
-    }
-
     @Test
     void theLobbyCountsAsANamedWorldOnlyWhileTheRulesAreOn() {
-        assertEquals(Set.of("cave", "kidland", "station"), withLobby("station").namedWorlds());
+        HomeWorlds elsewhere = new HomeWorlds(Map.of(), new HomeWorlds.Entry(Set.of("cave"), null), "station");
+        assertEquals(Set.of("cave", "station"), elsewhere.namedWorlds());
         assertTrue(new HomeWorlds(Map.of(), null, "station").namedWorlds().isEmpty());
         assertTrue(new HomeWorlds(Map.of(), null, "station").problems(w -> false).isEmpty());
     }
 
     @Test
     void aMissingWorldSaysWhatHappensMeanwhile() {
-        assertTrue(withLobby("station").problems(EXISTS).isEmpty());
-        assertEquals(List.of("home-worlds: the world \"kidland\" doesn't exist, so players who need it go to the lobby "
-                        + "if their group may be there, and are disconnected if not."),
-                withLobby("station").problems(w -> !w.equals("kidland")));
-        assertEquals(List.of("home-worlds: the world \"kidland\" doesn't exist, so players who need it are disconnected "
-                        + "until it does."),
-                withLobby("").problems(w -> !w.equals("kidland")));
-        assertEquals(List.of("home-worlds: the lobby world \"main\" doesn't exist, so a player whose home world can't "
-                        + "be used is disconnected."),
-                withLobby("main").problems(w -> !w.equals("main")));
-        assertEquals(List.of("home-worlds: the world \"cave\" doesn't exist, so players who need it are disconnected "
-                        + "until it does."),
-                withLobby("cave").problems(w -> !w.equals("cave")));
-    }
-
-    @Test
-    void aKidPlacedInAnAllowedLobbyStaysAndOneInADisallowedWorldIsMoved() {
-        Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
-        by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "cave"), "kidland", null));
-        HomeWorlds lobbyAllowed = new HomeWorlds(by, null);
-        assertNull(decide(lobbyAllowed, player("Kit", "cave", circle("kids"))));
-        assertEquals("kidland", decide(lobbyAllowed, player("Kit", "grownups", circle("kids"))).world());
+        assertTrue(configured().problems(EXISTS).isEmpty());
+        assertEquals(List.of("home-worlds: the world \"kidland\" doesn't exist. Check its spelling, or load it."),
+                configured().problems(w -> !w.equals("kidland")));
+        assertEquals(List.of("home-worlds: the lobby world \"station\" doesn't exist, so anyone outside their home worlds "
+                        + "is disconnected until it does."),
+                configured().problems(w -> !w.equals("station")));
     }
 }

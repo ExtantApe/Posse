@@ -111,51 +111,50 @@ class SettingsLoaderTest {
     }
 
     private static final String HOME = """
-            circles: [kids, adults]
+            circles: [kids]
+            lobby-world: " hub "
             home-worlds:
-              kids: { worlds: [kidland, kidland_nether], fallback: kidland, message: "Hi" }
-              no-circle: { fallback: station }
+              kids: { worlds: [kidland, kidland_nether, hub], message: "Hi" }
+              no-circle: { worlds: [station, hub] }
             """;
 
     @Test
     void homeWorldsAreOffByDefault() {
         SettingsLoader.Result r = load(null, null, null);
         assertFalse(r.settings().homeWorlds().enabled());
+        assertEquals("", r.settings().homeWorlds().lobby());
         assertTrue(r.warnings().isEmpty(), r.warnings().toString());
     }
 
     @Test
-    void homeWorldsAreRead() {
+    void homeWorldsTheLobbyAndTheNoCircleListAreRead() {
         SettingsLoader.Result r = load(HOME, null, null);
         assertTrue(r.ok(), r.errors().toString());
+        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
         var home = r.settings().homeWorlds();
         assertTrue(home.enabled());
-        assertEquals("kidland", home.byCircle().get("kids").fallback());
+        assertEquals("hub", home.lobby());
+        assertEquals(java.util.Set.of("kidland", "kidland_nether", "hub"), home.byCircle().get("kids").worlds());
         assertEquals("Hi", home.byCircle().get("kids").message());
-        assertEquals("station", home.noCircle().fallback());
+        assertEquals(java.util.Set.of("station", "hub"), home.noCircleWorlds());
     }
 
     @Test
     void homeWorldsMistakesAreErrorsSoNothingHalfAppliesToKids() {
         for (String bad : java.util.List.of(
-                "circles: [kids]\nhome-worlds:\n  kids: { worlds: [a], fallback: b }\n",
-                "circles: [kids]\nhome-worlds:\n  kids: { worlds: [a] }\n",
+                "circles: [kids]\nhome-worlds:\n  kids: { message: Hi }\n",
                 "circles: [kids]\nhome-worlds:\n  kids: { fallback: a }\n",
-                "circles: [kids]\nhome-worlds:\n  grown: { worlds: [a], fallback: a }\n",
+                "circles: [kids]\nhome-worlds:\n  kids: { worlds: [] }\n",
+                "circles: [kids]\nhome-worlds:\n  grown: { worlds: [a] }\n",
                 "circles: [kids]\nhome-worlds:\n  no-circle: {}\n",
+                "circles: [kids]\nhome-worlds:\n  no-circle: { worlds: [], fallback: station }\n",
+                "circles: [kids]\nhome-worlds:\n  no-circle: { fallback: \"\" }\n",
                 "circles: [kids]\nhome-worlds: [a]\n",
-                "home-worlds:\n  no-circle: { fallback: station }\n")) {
+                "home-worlds:\n  no-circle: { worlds: [station] }\n",
+                "circles: [kids]\nlobby-world: [hub]\n",
+                "circles: [kids]\nlobby-world: 3\n")) {
             assertFalse(load(bad, null, null).ok(), bad);
         }
-    }
-
-    @Test
-    void thereIsNoLobbyAndNoNoCircleListByDefault() {
-        SettingsLoader.Result r = load(HOME, null, null);
-        assertEquals("", r.settings().homeWorlds().lobby());
-        assertEquals(java.util.Set.of("station"), r.settings().homeWorlds().noCircleWorlds());
-        assertEquals("", load(null, null, null).settings().homeWorlds().lobby());
-        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
     }
 
     @Test
@@ -167,45 +166,106 @@ class SettingsLoaderTest {
     }
 
     @Test
-    void aLobbyAndANoCircleListAreRead() {
-        SettingsLoader.Result r = load("""
-                circles: [kids]
-                lobby-world: " hub "
-                home-worlds:
-                  kids: { worlds: [kidland, hub], fallback: kidland }
-                  no-circle: { worlds: [station, hub], fallback: station }
-                """, null, null);
+    void homeWorldsWithNoLobbyWarnThatPlayersWillBeDisconnected() {
+        SettingsLoader.Result r = load("circles: [kids]\nhome-worlds:\n  kids: { worlds: [kidland] }\n", null, null);
         assertTrue(r.ok(), r.errors().toString());
-        assertTrue(r.warnings().isEmpty(), r.warnings().toString());
-        assertEquals("hub", r.settings().homeWorlds().lobby());
-        assertEquals(java.util.Set.of("station", "hub"), r.settings().homeWorlds().noCircleWorlds());
+        assertEquals(1, r.warnings().size(), r.warnings().toString());
+        assertTrue(r.warnings().getFirst().contains("lobby-world isn't set"), r.warnings().toString());
+        assertTrue(r.warnings().getFirst().contains("is disconnected"), r.warnings().toString());
     }
 
     @Test
-    void aLobbyThatIsNotTextAndABadNoCircleListAreErrors() {
-        for (String bad : java.util.List.of(
-                "circles: [kids]\nlobby-world: [hub]\n",
-                "circles: [kids]\nlobby-world: 3\n",
-                "circles: [kids]\nhome-worlds:\n  no-circle: { worlds: [], fallback: station }\n",
-                "circles: [kids]\nhome-worlds:\n  no-circle: { worlds: [hub], fallback: station }\n")) {
-            assertFalse(load(bad, null, null).ok(), bad);
-        }
-    }
-
-    @Test
-    void aLobbyThatCanNeverBeUsedIsAWarning() {
+    void aLobbyThatCanNeverBeUsedIsAWarningForEachGroupItIsClosedTo() {
         SettingsLoader.Result off = load("lobby-world: hub\n", null, null);
         assertTrue(off.ok(), off.errors().toString());
         assertTrue(off.warnings().toString().contains("lobby-world has no effect without home-worlds"),
                 off.warnings().toString());
         SettingsLoader.Result closed = load("""
+                circles: [kids, adults]
+                lobby-world: hub
+                home-worlds:
+                  kids: { worlds: [kidland] }
+                  adults: { worlds: [grownups, hub] }
+                  no-circle: { worlds: [station] }
+                """, null, null);
+        assertTrue(closed.ok(), closed.errors().toString());
+        String all = closed.warnings().toString();
+        assertEquals(2, closed.warnings().size(), all);
+        assertTrue(all.contains("isn't in home-worlds.kids.worlds"), all);
+        assertTrue(all.contains("isn't in home-worlds.no-circle.worlds"), all);
+        assertFalse(all.contains("home-worlds.adults"), all);
+    }
+
+    /** An install from before D368, with a fallback in each entry. {@code %s} is the lobby line, or nothing. */
+    private static final String OLD = """
+            circles: [kids]
+            %s
+            home-worlds:
+              kids: { worlds: [kidland, hub], fallback: kidland, message: "Back in your own world" }
+              no-circle: { worlds: [station, hub], fallback: station }
+            """;
+
+    private static com.extantape.posse.rules.HomeWorlds.Move moveFrom(SettingsLoader.Result r, String at,
+                                                                     String... permissions) {
+        java.util.Set<String> held = java.util.Set.of(permissions);
+        var who = com.extantape.posse.rules.Subject.of(java.util.UUID.randomUUID(), "Kit", at, held::contains);
+        return r.settings().homeWorlds().decide(r.settings().reach(), who, at, w -> true);
+    }
+
+    @Test
+    void anOldFallbackLoadsWithAClearWarningAndIsNeverADestination() {
+        SettingsLoader.Result r = load(OLD.formatted(""), null, null);
+        assertTrue(r.ok(), r.errors().toString());
+        String all = r.warnings().toString();
+        assertTrue(all.contains("home-worlds.kids.fallback is no longer used and never chooses where a player goes"), all);
+        assertTrue(all.contains("home-worlds.no-circle.fallback is no longer used"), all);
+        assertTrue(all.contains("lobby-world isn't set"), all);
+        String kid = "posse.circle.kids";
+        assertTrue(moveFrom(r, "grownups", kid).disconnect(), "the fallback is loaded, and still isn't used");
+        assertTrue(moveFrom(r, "grownups").disconnect());
+
+        SettingsLoader.Result named = load(OLD.formatted("lobby-world: hub"), null, null);
+        assertEquals("hub", moveFrom(named, "grownups", kid).world());
+        assertEquals("hub", moveFrom(named, "grownups").world());
+        org.junit.jupiter.api.Assertions.assertNull(moveFrom(named, "kidland", kid), "the lists mean what they did");
+    }
+
+    @Test
+    void anOldEntrysLineIsNotShownWhileItsFallbackIsThere() {
+        SettingsLoader.Result r = load(OLD.formatted("lobby-world: hub"), null, null);
+        org.junit.jupiter.api.Assertions.assertNull(r.settings().homeWorlds().byCircle().get("kids").message());
+        assertTrue(r.warnings().toString().contains("message line was written for the old move"), r.warnings().toString());
+    }
+
+    @Test
+    void anOldFallbackOutsideTheListAddsNoPermission() {
+        SettingsLoader.Result r = load("""
                 circles: [kids]
                 lobby-world: hub
                 home-worlds:
-                  kids: { worlds: [kidland], fallback: kidland }
+                  kids: { worlds: [kidland, hub], fallback: grownups }
+                  no-circle: { worlds: [hub], fallback: station }
                 """, null, null);
-        assertTrue(closed.ok(), closed.errors().toString());
-        assertTrue(closed.warnings().toString().contains("nobody will be sent there"), closed.warnings().toString());
+        assertTrue(r.ok(), r.errors().toString());
+        String kid = "posse.circle.kids";
+        assertEquals("hub", moveFrom(r, "grownups", kid).world());
+        assertEquals("hub", moveFrom(r, "station").world());
+    }
+
+    @Test
+    void anOldNoCircleEntryWithOnlyAFallbackStillAllowsThatWorldAndSendsNobodyThere() {
+        SettingsLoader.Result r = load("""
+                circles: [kids]
+                lobby-world: hub
+                home-worlds:
+                  no-circle: { fallback: station }
+                """, null, null);
+        assertTrue(r.ok(), r.errors().toString());
+        assertEquals(java.util.Set.of("station"), r.settings().homeWorlds().noCircleWorlds());
+        assertTrue(r.warnings().toString().contains("Write worlds: [station]"), r.warnings().toString());
+        org.junit.jupiter.api.Assertions.assertNull(moveFrom(r, "station"));
+        var move = moveFrom(r, "grownups");
+        assertTrue(move.disconnect(), "the lobby isn't on their list, and station is never somewhere they're sent");
     }
 
     @Test

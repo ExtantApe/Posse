@@ -160,10 +160,18 @@ public final class SettingsLoader {
             String named = lobby;
             if (!homeWorlds.enabled()) {
                 warnings.add(CONFIG + ": lobby-world has no effect without home-worlds.");
-            } else if (!homeWorlds.noCircleWorlds().contains(named)
-                    && homeWorlds.byCircle().values().stream().noneMatch(e -> e.worlds().contains(named))) {
-                warnings.add(CONFIG + ": lobby-world isn't in any group's worlds in home-worlds, so nobody will be sent there.");
+            } else {
+                homeWorlds.byCircle().keySet().stream().sorted()
+                        .filter(circle -> !homeWorlds.byCircle().get(circle).worlds().contains(named))
+                        .forEach(circle -> warnings.add(closedLobby(named, "home-worlds." + circle,
+                                "players whose only circle is " + circle)));
+                if (homeWorlds.noCircle() != null && !homeWorlds.noCircleWorlds().contains(named)) {
+                    warnings.add(closedLobby(named, "home-worlds.no-circle", "players in no circle"));
+                }
             }
+        } else if (homeWorlds.enabled()) {
+            warnings.add(CONFIG + ": home-worlds is on and lobby-world isn't set, so anyone outside their home worlds is "
+                    + "disconnected. To send them to a lobby, name it in lobby-world and add it to each group's worlds.");
         }
 
         String shownAs = base.contains("book-authors.shown-as") ? String.valueOf(base.get("book-authors.shown-as")).trim() : "Unknown";
@@ -180,6 +188,11 @@ public final class SettingsLoader {
                 List.of(), List.copyOf(warnings));
     }
 
+    private static String closedLobby(String lobby, String entry, String who) {
+        return CONFIG + ": lobby-world \"" + lobby + "\" isn't in " + entry + ".worlds, so " + who
+                + " are disconnected when they're outside their worlds.";
+    }
+
     /** The optional home-worlds section (D290). Every slip is an error: a half-read rule could leave a kid in the wrong world. */
     private com.extantape.posse.rules.HomeWorlds homeWorlds(YamlConfiguration base, List<String> circles, String lobby) {
         if (!base.contains("home-worlds") || base.get("home-worlds") == null) return com.extantape.posse.rules.HomeWorlds.OFF;
@@ -194,7 +207,7 @@ public final class SettingsLoader {
             String where = "home-worlds." + key;
             ConfigurationSection entry = section.getConfigurationSection(key);
             if (entry == null) {
-                errors.add(CONFIG + ": " + where + " must be a section" + (key.equals("no-circle") ? " with a fallback." : " with worlds and a fallback."));
+                errors.add(CONFIG + ": " + where + " must be a section with worlds.");
                 continue;
             }
             boolean none = key.equals("no-circle");
@@ -203,24 +216,36 @@ public final class SettingsLoader {
                     warnings.add(CONFIG + ": " + where + "." + sub + " isn't a setting Posse uses, so it's ignored.");
                 }
             }
-            String fallback = entry.isString("fallback") ? entry.getString("fallback").trim() : "";
-            if (fallback.isEmpty()) errors.add(CONFIG + ": " + where + ".fallback must be a world name.");
+            // Before D368 each entry named a fallback world to send players to. It never chooses a destination now.
+            boolean old = entry.contains("fallback");
             String message = null;
             if (entry.contains("message")) {
                 if (entry.isString("message")) message = entry.getString("message");
                 else errors.add(CONFIG + ": " + where + ".message must be text.");
             }
+            if (old) {
+                String lost = message == null ? "" : " Its message line was written for the old move, so it isn't shown "
+                        + "while the fallback line is there. Check that it fits a move to the lobby before you remove fallback.";
+                warnings.add(CONFIG + ": " + where + ".fallback is no longer used and never chooses where a player goes. "
+                        + "Anyone outside their worlds goes to lobby-world if their group may be there, and is "
+                        + "disconnected if not. Remove the fallback line." + lost);
+                // Shown, an old line could tell a player they're somewhere they aren't.
+                message = null;
+            }
             if (none) {
-                // The no-group list. Left out, it is just the fallback.
                 List<String> open = entry.contains("worlds") ? strings(CONFIG, entry, "worlds") : List.of();
-                if (entry.contains("worlds") && open.isEmpty()) {
-                    errors.add(CONFIG + ": " + where + ".worlds must list at least one world, or be left out.");
+                String only = entry.isString("fallback") ? entry.getString("fallback").trim() : "";
+                if (!entry.contains("worlds") && !only.isEmpty()) {
+                    // An old entry with no list let players in no circle be in its fallback and nowhere else. Staying
+                    // there is still allowed, so an update opens nothing new. It is never somewhere they're sent.
+                    open = List.of(only);
+                    warnings.add(CONFIG + ": " + where + " has no worlds list, so players in no circle may still only be in \""
+                            + only + "\". Write worlds: [" + only + "] in place of the fallback line.");
                 }
-                if (!fallback.isEmpty() && !open.isEmpty() && !open.contains(fallback)) {
-                    errors.add(CONFIG + ": " + where + ".fallback must be one of its worlds.");
-                }
-                if (!fallback.isEmpty()) {
-                    noCircle = new com.extantape.posse.rules.HomeWorlds.Entry(new LinkedHashSet<>(open), fallback, message);
+                if (open.isEmpty()) {
+                    errors.add(CONFIG + ": " + where + ".worlds must list at least one world.");
+                } else {
+                    noCircle = new com.extantape.posse.rules.HomeWorlds.Entry(new LinkedHashSet<>(open), message);
                 }
                 continue;
             }
@@ -230,16 +255,14 @@ public final class SettingsLoader {
                 continue;
             }
             List<String> worlds = strings(CONFIG, entry, "worlds");
-            if (worlds.isEmpty()) errors.add(CONFIG + ": " + where + ".worlds must list at least one world.");
-            if (!fallback.isEmpty() && !worlds.isEmpty() && !worlds.contains(fallback)) {
-                errors.add(CONFIG + ": " + where + ".fallback must be one of its worlds.");
-            }
-            if (!fallback.isEmpty() && !worlds.isEmpty()) {
-                byCircle.put(circle, new com.extantape.posse.rules.HomeWorlds.Entry(new LinkedHashSet<>(worlds), fallback, message));
+            if (worlds.isEmpty()) {
+                errors.add(CONFIG + ": " + where + ".worlds must list at least one world.");
+            } else {
+                byCircle.put(circle, new com.extantape.posse.rules.HomeWorlds.Entry(new LinkedHashSet<>(worlds), message));
             }
         }
         if (circles.isEmpty() && !section.getKeys(false).isEmpty()) {
-            errors.add(CONFIG + ": home-worlds needs at least one circle in circles. With none, nobody is in a circle and everyone would be sent to the no-circle world.");
+            errors.add(CONFIG + ": home-worlds needs at least one circle in circles. With none, nobody is in a circle and everyone would be held to the no-circle worlds.");
         }
         return new com.extantape.posse.rules.HomeWorlds(byCircle, noCircle, lobby);
     }
