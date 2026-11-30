@@ -3,6 +3,26 @@
 Kept by this repo's owning session (Minecraft: Plugins Lead), per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
 
+## 2026-11-30: home worlds and a paused start fail closed (0.11.3)
+
+All rows are fail-closed checks. The unit tests pass. **The bot checks are written and have not been run on any server.**
+
+| Fail-closed promise | Covered by |
+| --- | --- |
+| A missing fallback gives a disconnect, for a player in a disallowed world, one already in the main world, one with no circle, and with nothing loaded; with several circles only the first entry's fallback counts; a fallback that is there moves as before | unit `HomeWorldsTest` |
+| Join: pending at once, no tell, no join line, kicked on the next tick | unit `HomeWorldsListenerTest`; bot `home-worlds.js`, "(rejoin)" and "already standing in the main world" |
+| World change: pending, then kicked, no tell, no leave line | unit; bot "(world change)" |
+| Respawn: pending, respawn point left alone, kicked on the next tick if still online | unit; bot "(respawn)" |
+| A fallback that is really unloaded disconnects, and the player is not saved in another world | bot "A fallback world that really is unloaded" |
+| A teleport that returns false or ends in an error, or a world gone by teleport time, disconnects | unit; bot "Failed delayed move" (false only) |
+| The warning names the missing world and no player; `posse status` warns beforehand | bot |
+| Paused at startup: refused without `posse.bypass` (operators and `posse.admin` too), a permission check that throws refuses, another plugin's refusal is kept, the log is once a minute and names nobody | unit `PausedLoginGateTest`; bot `home-worlds.js` "Paused at startup" and `suite.js` "Config: broken at startup" |
+| Bypass can join while paused; after a fix and reload everyone can | unit; bot |
+
+Only a server run can show: that Paper calls the login listener on each version, that LuckPerms answers `posse.bypass` that early, that a kick on these paths sends no join or leave line, and where Paper saves a player kicked while respawning (the bot suite doesn't check that one).
+
+Gaps skipped: a plugin that cancels the kick (the player stays pending and reaches nobody; no test). `onEnable` failing outright disables Posse, which then enforces nothing; that is outside this change.
+
 ## 2026-11-27: names that reach past circles (0.11.2, K832)
 
 | Promise | Covered by |

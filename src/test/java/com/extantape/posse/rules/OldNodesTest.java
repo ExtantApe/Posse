@@ -42,7 +42,7 @@ class OldNodesTest {
         by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), "kidland", null));
         HomeWorlds home = new HomeWorlds(by, new HomeWorlds.Entry(Set.of(), "station", null));
         Subject old = player("Kit", "grownups", "mayor.circle.kids");
-        assertEquals("station", home.decide(reach, old, "grownups", w -> true, "main").world());
-        assertNull(home.decide(reach, player("Kit", "kidland", circle("kids")), "kidland", w -> true, "main"));
+        assertEquals("station", home.decide(reach, old, "grownups", w -> true).world());
+        assertNull(home.decide(reach, player("Kit", "kidland", circle("kids")), "kidland", w -> true));
     }
 }

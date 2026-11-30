@@ -16,8 +16,8 @@ import java.util.function.Predicate;
  *       circle, and every adult group.</li>
  *   <li>Otherwise every circle they hold has an entry, and they may be in any of those worlds. Anywhere else, they go
  *       to the fallback of the first of their circles that has one.</li>
- *   <li>Fails closed: if that fallback world doesn't exist, they go to the main world's spawn instead, and the caller
- *       logs a warning. They are never left where they are.</li>
+ *   <li>Fails closed: if that fallback world doesn't exist, the answer is to disconnect them. No other world stands in,
+ *       the main world included, and they are never left where they are.</li>
  * </ol>
  */
 public final class HomeWorlds {
@@ -28,14 +28,25 @@ public final class HomeWorlds {
         }
     }
 
-    /** Why a player is moved, so the right message can be used. */
-    public enum Kind { CIRCLE, NO_CIRCLE }
+    /** Why a player is moved, so the right message can be used. {@code DISCONNECT} means there is nowhere to move them. */
+    public enum Kind { CIRCLE, NO_CIRCLE, DISCONNECT }
 
     /**
-     * A move to make. {@code world} is the world whose spawn to use; {@code degraded} means the wanted fallback
-     * doesn't exist and the main world stands in; {@code message} is the entry's own line, or null for the default.
+     * What to do with a player who can't stay. {@code world} is the world whose spawn to use, or null when they must be
+     * disconnected; {@code wanted} is the fallback the config names; {@code message} is the entry's own line, or null
+     * for the default.
      */
-    public record Move(String world, boolean degraded, String wanted, String message, Kind kind) {}
+    public record Move(String world, String wanted, String message, Kind kind) {
+        /** The fallback doesn't exist, so the player is disconnected instead of moved. */
+        public boolean disconnect() {
+            return kind == Kind.DISCONNECT;
+        }
+
+        /** The same answer turned into a disconnect, for a fallback that stopped existing after the decision. */
+        public Move asDisconnect() {
+            return new Move(null, wanted, message, Kind.DISCONNECT);
+        }
+    }
 
     /** How long a first-ever join waits before its world is checked, so first-spawn placement happens first (D297). One second. */
     public static final long FIRST_JOIN_DELAY_TICKS = 20;
@@ -95,20 +106,19 @@ public final class HomeWorlds {
     }
 
     /**
-     * Whether and where to move a player.
+     * Whether a player has to leave a world, and where to.
      *
-     * @param who       the player, for their circles
-     * @param atWorld   the world they're in or about to be in (a respawn point, say)
-     * @param exists    whether a world is loaded
-     * @param mainWorld the main world's name, the last resort
-     * @return the move, or null to leave them
+     * @param who     the player, for their circles
+     * @param atWorld the world they're in or about to be in (a respawn point, say)
+     * @param exists  whether a world is loaded
+     * @return a move or a disconnect, or null to leave them
      */
-    public Move decide(Reach reach, Subject who, String atWorld, Predicate<String> exists, String mainWorld) {
+    public Move decide(Reach reach, Subject who, String atWorld, Predicate<String> exists) {
         if (!enabled() || reach == null || !reach.active()) return null;
         List<String> circles = reach.circlesOf(who);
         if (circles.isEmpty()) {
             if (noCircle == null || atWorld.equals(noCircle.fallback())) return null;
-            return move(noCircle, atWorld, exists, mainWorld, Kind.NO_CIRCLE);
+            return move(noCircle, exists, Kind.NO_CIRCLE);
         }
         Entry first = null;
         Set<String> allowed = new java.util.HashSet<>();
@@ -121,13 +131,11 @@ public final class HomeWorlds {
         }
         for (String circle : circles) if (!byCircle.containsKey(circle)) return null;
         if (first == null || allowed.contains(atWorld)) return null;
-        return move(first, atWorld, exists, mainWorld, Kind.CIRCLE);
+        return move(first, exists, Kind.CIRCLE);
     }
 
-    private static Move move(Entry entry, String atWorld, Predicate<String> exists, String mainWorld, Kind kind) {
-        if (exists.test(entry.fallback())) return new Move(entry.fallback(), false, entry.fallback(), entry.message(), kind);
-        // The fallback is missing. The main world is the last resort; standing in it already is as far as this can go.
-        if (atWorld.equals(mainWorld)) return null;
-        return new Move(mainWorld, true, entry.fallback(), entry.message(), kind);
+    private static Move move(Entry entry, Predicate<String> exists, Kind kind) {
+        Move there = new Move(entry.fallback(), entry.fallback(), entry.message(), kind);
+        return exists.test(entry.fallback()) ? there : there.asDisconnect();
     }
 }

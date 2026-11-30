@@ -428,7 +428,13 @@ async function pausedOnBrokenStart() {
   const good = fs.readFileSync(s.path('plugins/Posse/config.yml'), 'utf8');
   s.writeConfig('config.yml', 'circles: [red\nnope: : :');
   await s.start();
-  check('the console explains the pause', /chat and private messages are paused until it's fixed/.test(s.log));
+  check('the console explains the pause', /chat, private messages and joining are paused until it's fixed/.test(s.log));
+  const refused = new Bot('N1', +port); refused.spawned.catch(() => {});
+  const until = Date.now() + 10000;
+  while (Date.now() < until && !refused.ended) await sleep(100);
+  check('while paused, a player without posse.bypass is refused with a kind message', !!refused.ended && /safety rules didn't load, so joining is paused/.test(refused.kicked || ''), refused.kicked);
+  // Only posse.bypass gets in. Chat, private messages and the player list stay paused for them too.
+  for (const n of ['R1', 'R2']) await lp(`user ${n} permission set posse.bypass true`);
   s.cmd('op R2'); await sleep(300);
   await join(['R1', 'R2']);
   await sleep(800);
@@ -442,6 +448,9 @@ async function pausedOnBrokenStart() {
   check('D283: while paused, nobody is listed to anyone else (fail closed)', !listedTo('R1', 'R2') && !listedTo('R2', 'R1'));
   s.writeConfig('config.yml', good);
   await reload();
+  for (const n of ['R1', 'R2']) await lp(`user ${n} permission unset posse.bypass`);
+  await join(['N1']);
+  check('after the fix and reload, a player without posse.bypass can join', !bots.N1.kicked && !bots.N1.ended, bots.N1.kicked);
   const k = bots.R2.mark(); bots.R1.say('back again'); await sleep(1200);
   check('fixing the config and reloading brings chat back', bots.R2.heard('back again', k));
   s.cmd('deop R2');
@@ -555,7 +564,7 @@ async function graves() {
   // README: "Blocked text is never logged or stored." The words the filter test used must not be in the server log.
   const leaked = ['sh1t', 'b1tch'].filter((w) => s.log.toLowerCase().includes(w));
   check('filtered words never reach the server log', leaked.length === 0, leaked.join(', '));
-  const errors = s.errors().filter((l) => !/config.yml: isn't valid YAML|couldn't read its config|The config has problems|SEVERE.*Posse.*(YAML|paused|kept)/.test(l));
+  const errors = s.errors().filter((l) => !/config.yml: isn't valid YAML|couldn't read its config|config couldn't be read|The config has problems|SEVERE.*Posse.*(YAML|paused|kept)/.test(l));
   check('no errors or exceptions in the log', errors.length === 0, errors.slice(0, 8).join(' || '));
   check('no test player died and respawned elsewhere', !/HRT death /.test(s.log), (s.log.match(/.*HRT death .*/) || [''])[0]);
   const kicked = all().filter((b) => b.kicked);

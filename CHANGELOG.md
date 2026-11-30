@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.3
+
+- **A missing fallback world now disconnects.** Before, home worlds sent the player to the main world's spawn, and left a player already in the main world where they were. The main world may be one they must not be in. Now a player who must leave a world and has no loaded fallback is disconnected on join, respawn or world change, with "Sorry, we couldn't get you to your world. Please join again." No join or leave line goes out. The log names the missing world and no player. A move that ends in an error now disconnects too.
+- **A start with a config that can't be read now refuses joins** without `posse.bypass`, operators included, with "The server's safety rules didn't load, so joining is paused. Please try again later." Before, nobody was moved while paused. This applies with or without home worlds, and has no setting. Fix the file and run `posse reload` from the console. The login check is only registered while paused and is removed after a good reload. It uses `PlayerLoginEvent`, which Paper has deprecated, and Paper changes how it handles logins while a plugin listens to it.
+- No config key changed. The built-in `admin-paused` and `admin-reload-failed-paused` messages now mention joining; an existing `config.yml` keeps its own wording.
+- Tested: `./gradlew build` (166 unit tests, none skipped), and `node --check` on the changed bot suites. **Not tested: no server was run for this version.** The new and changed bot checks in `home-worlds.js` and `suite.js`, the new `/mt unload` helper command and the other bot suites still need a run on 26.1.2, 26.2 and 26.3.
+
 ## 0.11.2
 
 - **Death and advancement lines follow circles** (K832). While circles are in use, whatever `presence` says, a line the server would send to everyone about a player goes only to players Posse says may reach that player, and to the console and log. A death line that names whoever dealt the last blow needs both players in reach. Before, a kid's death line reached every adult online, and the other way round. If Posse can't decide (the config couldn't be read at startup, or a player can't be read), only the player themself and players with `posse.bypass` get the line. The player who died still sees the cause on the death screen. Posse acts last (MONITOR), on the line as other plugins left it, so a line another plugin removed stays removed. A team's death message setting and the `show_death_messages` game rule still apply.

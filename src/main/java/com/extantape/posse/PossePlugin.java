@@ -32,13 +32,16 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Posse: who can hear whom, which commands are off, and a word filter. See README.md.
  * <p>
- * If the config is broken at startup there are no rules to follow, so chat and private messages are paused, and
- * admins are told why, until it's fixed and reloaded. A broken reload keeps the rules that were working.
+ * If the config is broken at startup there are no rules to follow, so chat and private messages are paused, joins are
+ * refused for anyone without {@code posse.bypass}, and the log says why, until it's fixed and reloaded. A broken reload
+ * keeps the rules that were working.
  */
 public final class PossePlugin extends JavaPlugin implements ReachService {
     private com.extantape.posse.listen.PresenceListener presence;
     private com.extantape.posse.listen.BookListener books;
     private PosseCommands commands;
+    /** Registered only while paused after a startup that couldn't read the config; null otherwise. */
+    private com.extantape.posse.listen.PausedLoginGate loginGate;
 
     public static final String ADMIN = "posse.admin";
 
@@ -67,6 +70,11 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         reload(Bukkit.getConsoleSender());
 
         var plugins = getServer().getPluginManager();
+        if (state == null) {
+            // First, so that nothing later in startup can leave the door open.
+            loginGate = new com.extantape.posse.listen.PausedLoginGate(this::paused, getLogger()::warning);
+            plugins.registerEvents(loginGate, this);
+        }
         plugins.registerEvents(new ChatListener(this), this);
         plugins.registerEvents(new CommandListener(this), this);
         plugins.registerEvents(new TextListener(this), this);
@@ -118,7 +126,8 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
             for (String error : result.errors()) getLogger().severe(error);
             problems = result.errors();
             if (state == null) {
-                getLogger().severe("Posse couldn't read its config, so chat and private messages are paused until it's fixed. Then run /posse reload.");
+                getLogger().severe("Posse couldn't read its config, so chat, private messages and joining are paused until it's fixed. "
+                        + "Players with posse.bypass can still join. Fix it, then run posse reload from the console.");
             } else {
                 getLogger().severe("The config has problems, so Posse kept the rules it already had.");
             }
@@ -127,6 +136,10 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         Settings settings = result.settings();
         state = new State(settings, new Messages(settings.messages()),
                 new Quips(settings.quips(), settings.nobodyHeard().cooldownSeconds(), new Random()));
+        if (loginGate != null) {
+            org.bukkit.event.HandlerList.unregisterAll(loginGate);
+            loginGate = null;
+        }
         problems = result.warnings();
         registerCirclePermissions(settings.reach());
         if (presence != null) presence.refresh();
@@ -209,7 +222,7 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
             boolean fallback = home.noCircle() != null && home.noCircle().fallback().equals(world)
                     || home.byCircle().values().stream().anyMatch(e -> e.fallback().equals(world));
             out.add("home-worlds: the world \"" + world + "\" doesn't exist"
-                    + (fallback ? ", so players who need it land at the main world's spawn instead." : "."));
+                    + (fallback ? ", so players who need it are disconnected until it does." : "."));
         }
         return out;
     }

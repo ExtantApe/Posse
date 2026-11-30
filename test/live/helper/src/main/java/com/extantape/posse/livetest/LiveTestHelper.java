@@ -28,6 +28,7 @@ import java.util.Locale;
  *   mt where <player>        prints "HRT where <player> <world>"
  *   mt tps                   prints "HRT tps <1m> mspt <avg>"
  *   mt worlds                prints "HRT worlds <name,name,...>"
+ *   mt unload <world>        unloads an empty world, as a failed or removed world would be; prints "HRT unload <world> <ok>"
  *   mt give <player> <item>  puts one item in the player's main hand
  *   mt book <player> <author> <title>  puts a signed book in the player's first slot (D291)
  *   mt drop <player>         drops the player's first-slot item 20 blocks east, where nobody stands, and remembers the spot
@@ -166,6 +167,12 @@ public final class LiveTestHelper extends JavaPlugin implements Listener {
                     String name = StringArgumentType.getString(ctx, "player");
                     Player p = Bukkit.getPlayerExact(name);
                     getLogger().info("HRT where " + name + " " + (p == null ? "OFFLINE" : p.getWorld().getName()));
+                    return 1;
+                })))
+                .then(Commands.literal("unload").then(Commands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                    String name = StringArgumentType.getString(ctx, "name");
+                    World world = Bukkit.getWorld(name);
+                    getLogger().info("HRT unload " + name + " " + (world != null && Bukkit.unloadWorld(world, true)));
                     return 1;
                 })))
                 .then(Commands.literal("worlds").executes(ctx -> {

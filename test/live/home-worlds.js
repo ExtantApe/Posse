@@ -1,5 +1,5 @@
 // Home worlds (D290) on one throwaway server: a rejoin and a respawn, plus the world-change safety net and a missing
-// fallback. See README.md in this folder. Usage: node home-worlds.js <dir> <jar> <port>, relative to the work folder.
+// fallback, and joining while paused. See README.md in this folder. Usage: node home-worlds.js <dir> <jar> <port>, relative to the work folder.
 // All names are made up. Run it with POSSE_SUITE=home-worlds.js test/live/run.sh <version>.
 const crypto = require('crypto');
 const { sleep, check, section, summary, Server, Bot } = require('./lib.js');
@@ -177,17 +177,110 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   s.writeConfig('config.yml', CONFIG);
   await reload();
 
-  section('Fails closed: a missing fallback world');
-  s.writeConfig('config.yml', CONFIG.replace('kidland_nether]\n    fallback: kidland', 'kidland_nether, ghostland]\n    fallback: ghostland'));
+  section('Fails closed: a missing fallback world disconnects (world change)');
+  // The kids' fallback, ghostland, was never made. kidland stays an allowed world. OFF has no home-worlds at all.
+  const OFF = 'circles: [kids, adults]\npresence: reach\n';
+  const GHOST = CONFIG.replace('kidland_nether]\n    fallback: kidland', 'kidland_nether, ghostland]\n    fallback: ghostland') + 'presence: reach\n';
+  const SORRY = /join again/;
+  const WARN = /home-worlds fallback ghostland doesn't exist; a player who couldn't be placed was disconnected/;
+  /** A tp that may disconnect the player at once, so it only waits for the helper to say it ran. */
+  const tp = async (n, w) => s.run(`mt tp ${n} ${w}`, new RegExp(`HRT tp ${n} ${w} (true|false)`), 8000);
+  const gone = async (n, ms = 10000) => {
+    const until = Date.now() + ms;
+    while (Date.now() < until && !bots[n].ended) await sleep(100);
+    return !!bots[n].ended;
+  };
+  /** Joins a player who is expected to be sent off again, so a failure to spawn isn't an error. */
+  const tryJoin = async (n) => { bots[n] = new Bot(n, +port); bots[n].spawned.catch(() => {}); await gone(n); await sleep(1000); };
+  const watch = () => ({ chat: { A1: bots.A1.mark(), K2: bots.K2.mark() }, raw: { A1: bots.A1.rawMark(), K2: bots.K2.rawMark() } });
+  const unheard = (n, m) => ['A1', 'K2'].every((v) => !text(v, new RegExp(`${n} (joined|left) the game`), m.chat[v]) && !bots[v].rawHeard(new RegExp(n), m.raw[v]));
+  /** With the rules off, rejoins and says which world the player was saved in. */
+  const savedWorld = async (n) => { s.writeConfig('config.yml', OFF); await reload(); await join(n); return where(n); };
+
+  // Earlier new players may be standing in a world a later section unloads.
+  for (const n of ['F1', 'F2', 'F3', 'O1', 'G1']) bots[n].quit();
+  await sleep(2000);
+  s.writeConfig('config.yml', OFF);
   await reload();
+  await tp('A1', 'grownups'); await tp('K2', 'grownups'); await tp('K1', 'kidland');
+  await sleep(1500);
+  s.writeConfig('config.yml', GHOST);
+  check('a reload naming a missing fallback is accepted', /Reloaded/.test((await reload() || [''])[0]));
   const sm = s.mark();
   const st = await s.run('posse status', /the world "ghostland" doesn't exist[^\n]*/, 5000);
-  check('posse status says which world is missing', !!st, st && st[0]);
+  check('posse status warns about the missing world before anyone needs it', st && /players who need it are disconnected/.test(st[0]), st && st[0]);
   const json = await s.run('posse status --json hw1', /ea-result[^\n]*hw1[^\n]*/, 5000);
   check('the --json status reports home-worlds on and the problem', json && /"homeWorlds":\{/.test(json[0]) && /"enabled":true/.test(json[0]) && /"circles":\["kids"\]/.test(json[0]) && /"noCircle":true/.test(json[0]) && /ghostland/.test(json[0]), json && json[0].slice(0, 300));
-  await s.run('mt tp K1 grownups', /HRT tp K1 grownups true/, 8000);
-  check('a kid sent out lands in the main world, never left where they were', (await waitWhere('K1', 'world')) === 'world', await where('K1'));
-  check('the log warns about the missing fallback', /home-worlds fallback "ghostland" doesn't exist/.test(s.since(sm)));
+  // K2 is also in grownups, where the rules didn't move them at reload: they share a world and a circle with K1.
+  let w = watch();
+  await tp('K1', 'grownups');
+  check('a kid sent out with no fallback is disconnected', await gone('K1'), bots.K1.ended);
+  check('and told to join again', SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
+  await sleep(1500);
+  check('nobody is told the kid left', unheard('K1', w), bots.A1.rawSample(w.raw.A1));
+  check('the log names the missing world', WARN.test(s.since(sm)));
+  check('and the warning names no player', s.since(sm).split('\n').filter((l) => WARN.test(l)).every((l) => !/K1/.test(l)));
+
+  section('Fails closed: a missing fallback world disconnects (rejoin)');
+  w = watch();
+  await tryJoin('K1');
+  check('a kid who rejoins in a world they may not be in is disconnected', !!bots.K1.ended && SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
+  check('nobody is told the kid joined or left', unheard('K1', w), bots.A1.rawSample(w.raw.A1));
+  let saved = await savedWorld('K1');
+  check('the kid was never moved to another world: still saved where they were', saved === 'grownups', saved);
+
+  section('Fails closed: already standing in the main world');
+  await tp('K1', 'world');
+  await sleep(1000);
+  bots.K1.quit(); await sleep(2000);
+  s.writeConfig('config.yml', GHOST);
+  await reload();
+  w = watch();
+  await tryJoin('K1');
+  check('a kid rejoining in the main world is disconnected, never left there', !!bots.K1.ended && SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
+  check('nobody is told the kid joined or left', unheard('K1', w), bots.A1.rawSample(w.raw.A1));
+
+  section('Fails closed: a missing fallback world disconnects (respawn)');
+  await savedWorld('K1');
+  await tp('K1', 'kidland');
+  await sleep(1000);
+  s.writeConfig('config.yml', GHOST);
+  await reload();
+  await sleep(1000);
+  check('a kid in an allowed world is left alone while the fallback is missing', !bots.K1.ended && (await where('K1')) === 'kidland', await where('K1'));
+  w = watch();
+  // With no bed, vanilla respawns in the main world, which the kid may not be in.
+  await s.run('mt grave K1 0', /HRT planned death K1/, 8000);
+  check('the respawning kid is disconnected', await gone('K1'), bots.K1.ended);
+  check('and told to join again', SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
+  await sleep(1500);
+  check('nobody is told the kid left', unheard('K1', w), bots.A1.rawSample(w.raw.A1));
+
+  section('Fails closed: a fallback world that really is unloaded');
+  // station stands in for a waiting world that failed to load. X1, in no circle, may only be there.
+  s.writeConfig('config.yml', OFF);
+  await reload();
+  await tp('X1', 'lobby');
+  await sleep(1500);
+  const um = await s.run('mt unload station', /HRT unload station (true|false)/, 30000);
+  check('the fallback world is unloaded', um && um[1] === 'true', um && um[0]);
+  s.writeConfig('config.yml', CONFIG + 'presence: reach\n');
+  await reload();
+  const xm = s.mark();
+  await tp('X1', 'world');
+  check('a player moved into the main world is disconnected', await gone('X1'), bots.X1.ended);
+  check('and told to join again', SORRY.test(bots.X1.kicked || ''), bots.X1.kicked);
+  check('the log names the unloaded world', /home-worlds fallback station doesn't exist/.test(s.since(xm)));
+  await tryJoin('X1');
+  check('and is disconnected again on rejoin', !!bots.X1.ended && SORRY.test(bots.X1.kicked || ''), bots.X1.kicked);
+  saved = await savedWorld('X1');
+  check('nobody moved them anywhere: still saved in the main world', saved === 'world', saved);
+  await s.run('mt world station', /HRT world (station|FAILED)/, 60000);
+  s.writeConfig('config.yml', CONFIG);
+  await reload();
+  bots.K1 = null;
+  await join('K1');
+  check('with the world back, the kid can join and is placed', (await waitWhere('K1', 'kidland')) === 'kidland', await where('K1'));
 
   section('Off by default: with the section removed nothing moves');
   s.writeConfig('config.yml', 'circles: [kids, adults]\n');
@@ -201,9 +294,36 @@ const text = (n, re, from = 0) => bots[n].heard(re, from);
   const off = await s.run('posse status', /Home worlds: ([^\n]*)/, 5000);
   check('status says off', off && off[1] === 'off.', off && off[1]);
 
-  const errors = s.errors(m0).filter((l) => !/ghostland|home-worlds fallback|didn't go through/.test(l));
+  const errors = s.errors(m0).filter((l) => !/ghostland|home-worlds|didn't go through/.test(l));
   check('no errors or exceptions in the log', errors.length === 0, errors.slice(0, 4).join(' || '));
-  Object.values(bots).forEach((b) => b.quit());
+
+  section('Paused at startup: only posse.bypass can join');
+  Object.values(bots).forEach((b) => b && b.quit());
+  await sleep(2000);
+  await s.stop();
+  s.writeConfig('config.yml', 'circles: [kids\nnope: : :');
+  await s.start();
+  check('the console says joining is paused', /chat, private messages and joining are paused until it's fixed/.test(s.log));
+  const refusal = /safety rules didn't load, so joining is paused/;
+  for (const n of ['K1', 'P1']) {
+    await tryJoin(n);
+    check(`${n}, without posse.bypass, is refused with a kind message`, !!bots[n].ended && refusal.test(bots[n].kicked || ''), bots[n].kicked);
+  }
+  await s.run('op P2', null);
+  await tryJoin('P2');
+  check('an operator without posse.bypass is refused too', refusal.test(bots.P2.kicked || ''), bots.P2.kicked);
+  const logged = (s.log.match(/A join was refused because Posse's config couldn't be read/g) || []).length;
+  check('refusals are logged, no more than once a minute', logged >= 1 && logged <= 2, logged);
+  await s.run(`lp user ${uuid('B1')} permission set posse.bypass true`, null);
+  await sleep(1500);
+  await join('B1');
+  await sleep(2000);
+  check('a player with posse.bypass can join while paused', !bots.B1.ended && !bots.B1.kicked, bots.B1.kicked);
+  s.writeConfig('config.yml', CONFIG);
+  check('the fixed config reloads', /Reloaded/.test((await reload() || [''])[0]));
+  await join('K1');
+  check('after the reload a player without bypass can join, and the rules apply', !bots.K1.kicked && ['kidland', 'kidland_nether'].includes(await where('K1')), await where('K1'));
+  Object.values(bots).forEach((b) => b && b.quit());
   await s.stop();
   process.exit(summary() ? 1 : 0);
 })().catch(async (e) => {

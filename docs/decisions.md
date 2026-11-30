@@ -16,6 +16,13 @@ Owner decisions for HouseRules, newest first.
 | 2026-11-07 | Every list is in config, including circles, circle-only worlds, world groups, the dimension suffixes, message and reply commands, blocked commands and every message. With no circles, chat is vanilla. | Generic and publishable, with no server's names in the code. |
 - **BlueMinimap (2026-11-08, owner rename of BlueMapHUD):** 0.2.0 listens for `com.extantape.blueminimap.api.CoordinateShareEvent` when BlueMinimap is installed, and still for the old `com.extantape.bluemaphud.api` event when only BlueMapHUD 0.1.x is, for one release. Released together with BlueMinimap 0.2.0, which turns sharing off when HouseRules is older than 0.2, so no order of upgrades lets a share skip the circles.
 
+## 2026-11-30: Home worlds and a paused start fail closed (0.11.3)
+
+From the Trust and Safety design for these two gaps. This replaces the last sentence of the D290 entry of 2026-11-25 about a missing fallback.
+
+- **A missing fallback disconnects.** A player who must leave a world and whose fallback isn't loaded is disconnected, on join, respawn and world change. No other world stands in, the main world included, because the main world may be one they must not be in. The design allowed moving them to the main world when their circle lists it; the build leaves that out, which is the stricter choice.
+- **A start with a config that can't be read refuses joins** without `posse.bypass`. When the config can't be read, Posse can't tell whether home worlds were set, so this applies to every server. There is no switch. A failed reload still keeps the rules that were working.
+
 ## 2026-11-14
 
 - **Map plugin's new name (owner, D194, D196):** the share hook follows BlueMapMini only. No hooks or stand-ins for its earlier names are kept.

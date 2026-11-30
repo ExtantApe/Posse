@@ -32,8 +32,10 @@ presence: everyone
 #     circle is left alone.
 #   - no-circle: where players in no circle at all wait. Pair it with circle-only-worlds for a circle-only station.
 #   - message (optional): the line the moved player gets, in MiniMessage. <world> is the world they're sent to.
-# If a fallback world doesn't exist, the player goes to the main world's spawn, /posse status says so, and the log
-# warns. A player is never left where they were. Nothing goes to other players.
+# If a fallback world doesn't exist, a player who needs it is disconnected with a short, kind message. They aren't
+# sent to any other world, the main one included. /posse status and the log name the missing world.
+# If the config can't be read when the server starts, only players with posse.bypass can join until it's fixed.
+# Nothing goes to other players.
 #   home-worlds:
 #     kids:
 #       worlds: [kids_world, kids_world_nether, kids_world_the_end]
@@ -127,11 +129,11 @@ messages:
   circles-nobody: "<gray>Nobody else online can hear you right now."
   circles-hearers: "<gray>People online who can hear you (<white><count></white>): <white><names></white>"
   circles-hearers-count: "<gray>People online who can hear you: <white><count></white>"
-  admin-paused: "<gray>[Posse] Chat and private messages are paused because the config couldn't be read. Fix it, then run <white>/posse reload</white>. The console says what's wrong."
+  admin-paused: "<gray>[Posse] Chat, private messages and joining are paused because the config couldn't be read. Fix it, then run <white>/posse reload</white>. The console says what's wrong."
   admin-warnings: "<gray>[Posse] The config has <white><count></white> warning(s). Run <white>/posse status</white> to see them."
   admin-reloaded: "<gray>[Posse] Reloaded."
   admin-reload-failed: "<gray>[Posse] The config has problems, so nothing changed. The old rules are still in place."
-  admin-reload-failed-paused: "<gray>[Posse] The config still has problems, so chat stays paused."
+  admin-reload-failed-paused: "<gray>[Posse] The config still has problems, so chat and joining stay paused."
   admin-problem: "<gray>  - <problem>"
   admin-status: "<gray>[Posse] Circles: <white><circles></white>. Word filter: <white><filter></white>."
   admin-home-worlds: "<gray>[Posse] Home worlds: <white><summary></white>."
