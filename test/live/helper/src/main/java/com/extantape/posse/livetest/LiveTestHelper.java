@@ -27,6 +27,15 @@ import java.util.Locale;
  *   mt blocktp <player>      cancels every later teleport of that player, so a move Posse tries fails (D297)
  *   mt blockkick <player> <on>  while on is true, cancels every kick of that player, as another plugin might
  *   mt allowlogin <player>   allows that player's next login again after other plugins refused it
+ *   mt uncancel <player>     from now on takes back any refusal of that player's teleports, at MONITOR
+ *   mt redirect <player> <world>  from now on points that player's teleports at the world's spawn, at MONITOR
+ *   mt force <player>        the player's next teleport goes where it was first asked to go, whatever anyone refused:
+ *                            a listener registered at that moment, so it runs after every plugin's own last look
+ *   mt reset <player>        ends uncancel and redirect for that player
+ *   mt window <player> <ms>  at that player's next world change, prints who can see whom ("HRT window start ..."),
+ *                            then keeps the server thread busy for <ms> and prints "HRT window end". Chat events that
+ *                            arrive meanwhile print "HRT chat <player> cancelled=<b>"
+ *   mt sees <a> <b>          prints "HRT sees <a> <b> <a can see b> <b can see a>"
  *   mt where <player>        prints "HRT where <player> <world>"
  *   mt tps                   prints "HRT tps <1m> mspt <avg>"
  *   mt worlds                prints "HRT worlds <name,name,...>"
@@ -113,6 +122,68 @@ public final class LiveTestHelper extends JavaPlugin implements Listener {
         }, 1L, 1L);
     }
 
+    // Stand-ins for another plugin that changes a teleport after Posse has checked it.
+    private final java.util.Set<String> uncancel = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Map<String, String> redirect = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR)
+    public void onTeleportChanged(org.bukkit.event.player.PlayerTeleportEvent event) {
+        String name = event.getPlayer().getName();
+        if (uncancel.contains(name)) event.setCancelled(false);
+        String world = redirect.get(name);
+        World w = world == null ? null : Bukkit.getWorld(world);
+        if (w != null) event.setTo(w.getSpawnLocation());
+    }
+
+    /** One forced teleport. Its listeners are registered now, so the second runs after Posse's own at MONITOR. */
+    private void force(String name) {
+        Listener once = new Listener() {};
+        org.bukkit.Location[] asked = new org.bukkit.Location[1];
+        Bukkit.getPluginManager().registerEvent(org.bukkit.event.player.PlayerTeleportEvent.class, once, org.bukkit.event.EventPriority.LOWEST, (l, e) -> {
+            org.bukkit.event.player.PlayerTeleportEvent t = (org.bukkit.event.player.PlayerTeleportEvent) e;
+            if (asked[0] == null && t.getPlayer().getName().equals(name)) asked[0] = t.getTo().clone();
+        }, this, false);
+        Bukkit.getPluginManager().registerEvent(org.bukkit.event.player.PlayerTeleportEvent.class, once, org.bukkit.event.EventPriority.MONITOR, (l, e) -> {
+            org.bukkit.event.player.PlayerTeleportEvent t = (org.bukkit.event.player.PlayerTeleportEvent) e;
+            if (asked[0] == null || !t.getPlayer().getName().equals(name)) return;
+            t.setCancelled(false);
+            t.setTo(asked[0]);
+            org.bukkit.event.HandlerList.unregisterAll(once);
+            getLogger().info("HRT forced " + name + " " + asked[0].getWorld().getName());
+        }, this, false);
+    }
+
+    private final java.util.Map<String, Long> windows = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile boolean windowOpen;
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR)
+    public void onChangedWorld(org.bukkit.event.player.PlayerChangedWorldEvent event) {
+        Player p = event.getPlayer();
+        getLogger().info("HRT changed " + p.getName() + " " + event.getFrom().getName() + " " + p.getWorld().getName());
+        Long ms = windows.remove(p.getName());
+        if (ms == null) return;
+        java.util.List<String> seenBy = new java.util.ArrayList<>(), sees = new java.util.ArrayList<>();
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (other.equals(p)) continue;
+            if (other.canSee(p)) seenBy.add(other.getName());
+            if (p.canSee(other)) sees.add(other.getName());
+        }
+        windowOpen = true;
+        getLogger().info("HRT window start " + p.getName() + " " + p.getWorld().getName() + " seenBy=" + String.join(",", seenBy) + " sees=" + String.join(",", sees) + " .");
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        windowOpen = false;
+        getLogger().info("HRT window end " + p.getName());
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR)
+    public void onChatSeen(io.papermc.paper.event.player.AsyncChatEvent event) {
+        if (windowOpen) getLogger().info("HRT chat " + event.getPlayer().getName() + " cancelled=" + event.isCancelled());
+    }
+
     @Override
     public void onEnable() {
         getServer().getPluginManager().registerEvents(this, this);
@@ -195,6 +266,43 @@ public final class LiveTestHelper extends JavaPlugin implements Listener {
                     getLogger().info("HRT allowlogin set");
                     return 1;
                 })))
+                .then(Commands.literal("uncancel").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
+                    uncancel.add(StringArgumentType.getString(ctx, "player"));
+                    getLogger().info("HRT uncancel set");
+                    return 1;
+                })))
+                .then(Commands.literal("redirect").then(Commands.argument("player", StringArgumentType.word())
+                        .then(Commands.argument("world", StringArgumentType.word()).executes(ctx -> {
+                            redirect.put(StringArgumentType.getString(ctx, "player"), StringArgumentType.getString(ctx, "world"));
+                            getLogger().info("HRT redirect set");
+                            return 1;
+                        }))))
+                .then(Commands.literal("force").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
+                    force(StringArgumentType.getString(ctx, "player"));
+                    getLogger().info("HRT force set");
+                    return 1;
+                })))
+                .then(Commands.literal("reset").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
+                    String name = StringArgumentType.getString(ctx, "player");
+                    uncancel.remove(name);
+                    redirect.remove(name);
+                    getLogger().info("HRT reset set");
+                    return 1;
+                })))
+                .then(Commands.literal("window").then(Commands.argument("player", StringArgumentType.word())
+                        .then(Commands.argument("ms", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, 10000)).executes(ctx -> {
+                            windows.put(StringArgumentType.getString(ctx, "player"), (long) com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "ms"));
+                            getLogger().info("HRT window set");
+                            return 1;
+                        }))))
+                .then(Commands.literal("sees").then(Commands.argument("a", StringArgumentType.word())
+                        .then(Commands.argument("b", StringArgumentType.word()).executes(ctx -> {
+                            Player a = Bukkit.getPlayerExact(StringArgumentType.getString(ctx, "a"));
+                            Player b = Bukkit.getPlayerExact(StringArgumentType.getString(ctx, "b"));
+                            getLogger().info(a == null || b == null ? "HRT sees FAILED"
+                                    : "HRT sees " + a.getName() + " " + b.getName() + " " + a.canSee(b) + " " + b.canSee(a));
+                            return 1;
+                        }))))
                 .then(Commands.literal("where").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
                     String name = StringArgumentType.getString(ctx, "player");
                     Player p = Bukkit.getPlayerExact(name);

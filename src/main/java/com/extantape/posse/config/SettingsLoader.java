@@ -155,13 +155,14 @@ public final class SettingsLoader {
             if (base.isString("lobby-world")) lobby = base.getString("lobby-world").trim();
             else errors.add(CONFIG + ": lobby-world must be a world name, or \"\" for none.");
         }
-        com.extantape.posse.rules.HomeWorlds homeWorlds = homeWorlds(base, circles, lobby);
+        com.extantape.posse.rules.HomeWorlds homeWorlds = homeWorlds(base, writtenHomeWorlds(config), circles, lobby);
         if (!lobby.isEmpty()) {
             String named = lobby;
             if (!homeWorlds.enabled()) {
                 warnings.add(CONFIG + ": lobby-world has no effect without home-worlds.");
             } else {
                 homeWorlds.byCircle().keySet().stream().sorted()
+                        .filter(circle -> !homeWorlds.byCircle().get(circle).unlimited())
                         .filter(circle -> !homeWorlds.byCircle().get(circle).worlds().contains(named))
                         .forEach(circle -> warnings.add(closedLobby(named, "home-worlds." + circle,
                                 "players whose only circle is " + circle)));
@@ -172,6 +173,22 @@ public final class SettingsLoader {
         } else if (homeWorlds.enabled()) {
             warnings.add(CONFIG + ": home-worlds is on and lobby-world isn't set, so anyone outside their home worlds is "
                     + "disconnected. To send them to a lobby, name it in lobby-world and add it to each group's worlds.");
+        }
+        if (homeWorlds.enabled()) {
+            for (String circle : circles) {
+                // An entry that can't be used has already been named, with what's wrong with it.
+                if (homeWorlds.byCircle().containsKey(circle) || homeWorlds.broken().contains(circle)) continue;
+                warnings.add(CONFIG + ": home-worlds." + circle + " is missing, so the circle " + circle + " adds no worlds. "
+                        + "A player whose circles all lack a usable entry is treated like a player in no circle. Add home-worlds."
+                        + circle + " with worlds: [...] to limit it, or unlimited: true for no limits.");
+            }
+        }
+        if (homeWorlds.enabled() && homeWorlds.noCircle() == null) {
+            warnings.add(CONFIG + ": home-worlds.no-circle is missing, " + (lobby.isEmpty()
+                    ? "and no lobby-world is set, so players in no circle are disconnected. "
+                    : "so players in no circle may only be in the lobby \"" + lobby + "\". ")
+                    + "That includes anyone whose groups the permissions plugin doesn't report. To let them into other "
+                    + "worlds, add home-worlds.no-circle with a worlds list.");
         }
 
         String shownAs = base.contains("book-authors.shown-as") ? String.valueOf(base.get("book-authors.shown-as")).trim() : "Unknown";
@@ -193,8 +210,24 @@ public final class SettingsLoader {
                 + " are disconnected when they're outside their worlds.";
     }
 
-    /** The optional home-worlds section (D290). Every slip is an error: a half-read rule could leave a kid in the wrong world. */
-    private com.extantape.posse.rules.HomeWorlds homeWorlds(YamlConfiguration base, List<String> circles, String lobby) {
+    /**
+     * The names written under home-worlds, in order. Bukkit drops a name with nothing after it, and an entry left like
+     * that must still count as written, or a section made only of them would switch home worlds off.
+     */
+    private static List<String> writtenHomeWorlds(String config) {
+        if (config == null) return List.of();
+        Object root = new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(
+                new org.yaml.snakeyaml.LoaderOptions())).load(config);
+        if (!(root instanceof Map<?, ?> top) || !(top.get("home-worlds") instanceof Map<?, ?> written)) return List.of();
+        return written.keySet().stream().map(String::valueOf).toList();
+    }
+
+    /**
+     * The optional home-worlds section (D290). A circle's entry that can't be used adds no worlds and is named in a
+     * warning, and the section stays on. A slip anywhere else is an error: a half-read rule could leave a kid in the
+     * wrong world.
+     */
+    private com.extantape.posse.rules.HomeWorlds homeWorlds(YamlConfiguration base, List<String> written, List<String> circles, String lobby) {
         if (!base.contains("home-worlds") || base.get("home-worlds") == null) return com.extantape.posse.rules.HomeWorlds.OFF;
         ConfigurationSection section = base.getConfigurationSection("home-worlds");
         if (section == null) {
@@ -203,16 +236,40 @@ public final class SettingsLoader {
         }
         Map<String, com.extantape.posse.rules.HomeWorlds.Entry> byCircle = new LinkedHashMap<>();
         com.extantape.posse.rules.HomeWorlds.Entry noCircle = null;
-        for (String key : section.getKeys(false)) {
+        Set<String> broken = new LinkedHashSet<>();
+        Set<String> seen = new java.util.HashSet<>();
+        Set<String> keys = new LinkedHashSet<>(written);
+        keys.addAll(section.getKeys(false));
+        for (String key : keys) {
             String where = "home-worlds." + key;
+            boolean none = key.equals("no-circle");
+            String circle = key.toLowerCase(Locale.ROOT);
+            if (!none) {
+                if (!circles.contains(circle)) {
+                    errors.add(CONFIG + ": " + where + " names a circle that isn't in circles.");
+                    continue;
+                }
+                if (!seen.add(circle)) {
+                    byCircle.remove(circle);
+                    broken.add(circle);
+                    warnings.add(CONFIG + ": home-worlds." + circle + " has more than one entry, so neither is used and it "
+                            + "adds no worlds until only one is left.");
+                    continue;
+                }
+            }
             ConfigurationSection entry = section.getConfigurationSection(key);
             if (entry == null) {
-                errors.add(CONFIG + ": " + where + " must be a section with worlds.");
+                if (none) errors.add(CONFIG + ": " + where + " must be a section with worlds.");
+                else unusable(broken, circle, "has neither worlds nor unlimited: true");
                 continue;
             }
-            boolean none = key.equals("no-circle");
             for (String sub : entry.getKeys(false)) {
-                if (!(sub.equals("fallback") || sub.equals("message") || sub.equals("worlds"))) {
+                if (sub.equals("unlimited")) {
+                    if (none) {
+                        warnings.add(CONFIG + ": home-worlds.no-circle can't be unlimited, so that line is ignored. It "
+                                + "covers anyone whose groups aren't reported, so it always needs a worlds list.");
+                    }
+                } else if (!(sub.equals("fallback") || sub.equals("message") || sub.equals("worlds"))) {
                     warnings.add(CONFIG + ": " + where + "." + sub + " isn't a setting Posse uses, so it's ignored.");
                 }
             }
@@ -249,22 +306,38 @@ public final class SettingsLoader {
                 }
                 continue;
             }
-            String circle = key.toLowerCase(Locale.ROOT);
-            if (!circles.contains(circle)) {
-                errors.add(CONFIG + ": " + where + " names a circle that isn't in circles.");
-                continue;
-            }
-            List<String> worlds = strings(CONFIG, entry, "worlds");
-            if (worlds.isEmpty()) {
-                errors.add(CONFIG + ": " + where + ".worlds must list at least one world.");
+            boolean listed = entry.contains("worlds"), flagged = entry.contains("unlimited");
+            if (listed && flagged) {
+                unusable(broken, circle, "has both worlds and unlimited");
+            } else if (flagged) {
+                if (Boolean.TRUE.equals(entry.get("unlimited"))) {
+                    byCircle.put(circle, com.extantape.posse.rules.HomeWorlds.Entry.noLimits());
+                } else {
+                    unusable(broken, circle, "has an unlimited line that isn't exactly unlimited: true");
+                }
+            } else if (!listed) {
+                unusable(broken, circle, "has neither worlds nor unlimited: true");
             } else {
-                byCircle.put(circle, new com.extantape.posse.rules.HomeWorlds.Entry(new LinkedHashSet<>(worlds), message));
+                List<?> raw = entry.getList("worlds");
+                if (raw == null || raw.isEmpty() || !raw.stream().allMatch(o -> o instanceof String || o instanceof Number || o instanceof Boolean)) {
+                    unusable(broken, circle, "needs worlds to be a list of at least one world name");
+                } else {
+                    byCircle.put(circle, new com.extantape.posse.rules.HomeWorlds.Entry(
+                            new LinkedHashSet<>(strings(CONFIG, entry, "worlds")), message));
+                }
             }
         }
-        if (circles.isEmpty() && !section.getKeys(false).isEmpty()) {
+        if (circles.isEmpty() && !keys.isEmpty()) {
             errors.add(CONFIG + ": home-worlds needs at least one circle in circles. With none, nobody is in a circle and everyone would be held to the no-circle worlds.");
         }
-        return new com.extantape.posse.rules.HomeWorlds(byCircle, noCircle, lobby);
+        return new com.extantape.posse.rules.HomeWorlds(byCircle, noCircle, lobby, broken);
+    }
+
+    /** Names a circle's entry that can't be used. It fails closed: the circle adds no worlds and lifts no limit. */
+    private void unusable(Set<String> broken, String circle, String why) {
+        broken.add(circle);
+        warnings.add(CONFIG + ": home-worlds." + circle + " can't be used because it " + why + ", so the circle " + circle
+                + " adds no worlds until it's fixed. Write either worlds: [first_world, second_world] or unlimited: true.");
     }
 
     private String read(Path folder, String name) {

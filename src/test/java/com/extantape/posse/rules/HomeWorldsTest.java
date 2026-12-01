@@ -29,6 +29,7 @@ class HomeWorldsTest {
     private static HomeWorlds withLobby(String lobby) {
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
         by.put("kids", new HomeWorlds.Entry(Set.of("kidland", "kidland_nether", "kidland_the_end", "station"), "Hello kid"));
+        by.put("adults", HomeWorlds.Entry.noLimits());
         return new HomeWorlds(by, new HomeWorlds.Entry(Set.of("station"), "Wait here"), lobby);
     }
 
@@ -203,6 +204,47 @@ class HomeWorldsTest {
         assertEquals(Set.of("cave", "station"), elsewhere.namedWorlds());
         assertTrue(new HomeWorlds(Map.of(), null, "station").namedWorlds().isEmpty());
         assertTrue(new HomeWorlds(Map.of(), null, "station").problems(w -> false).isEmpty());
+    }
+
+    /** Kids have an entry; the config says nothing about players in no circle. */
+    private static HomeWorlds noEntry(String lobby) {
+        return new HomeWorlds(Map.of("kids", new HomeWorlds.Entry(Set.of("kidland", "station"), "Hello kid")), null, lobby);
+    }
+
+    @Test
+    void withNoNoCircleEntryAPlayerInNoCircleMayOnlyBeInTheLobby() {
+        for (String w : List.of("grownups", "kidland", "main", "cave")) {
+            HomeWorlds.Move m = decide(noEntry("station"), player("New", w));
+            assertEquals(HomeWorlds.Kind.NO_CIRCLE, m == null ? null : m.kind(), w);
+            assertEquals("station", m.world(), w);
+            assertNull(m.message(), "the default waiting line");
+        }
+        assertNull(decide(noEntry("station"), player("New", "station")));
+        assertEquals(Set.of("station"), noEntry("station").noCircleWorlds());
+    }
+
+    @Test
+    void withNoNoCircleEntryAndNoUsableLobbyAPlayerInNoCircleIsDisconnectedEverywhere() {
+        for (String w : List.of("station", "kidland", "main")) {
+            HomeWorlds.Move m = decide(noEntry(""), player("New", w));
+            assertEquals(HomeWorlds.Kind.DISCONNECT, m == null ? null : m.kind(), w);
+            assertEquals(UNSET, m.why(), w);
+        }
+        HomeWorlds.Move gone = without(noEntry("station"), player("New", "main"), "station");
+        assertEquals(unloaded("station"), gone == null ? null : gone.why());
+        assertEquals(Set.of(), noEntry("").noCircleWorlds());
+    }
+
+    @Test
+    void withNoNoCircleEntryTheRulesStillCoverAPlayerInNoCircle() {
+        for (String lobby : List.of("station", "")) {
+            assertTrue(noEntry(lobby).governs(REACH, player("New", "main")), lobby);
+        }
+        // A circle with no entry is covered the same way (owner, 2026-11-30).
+        assertTrue(noEntry("station").governs(REACH, player("Ada", "main", circle("adults"))));
+        assertEquals(HomeWorlds.Kind.NO_CIRCLE, decide(noEntry("station"), player("Ada", "main", circle("adults"))).kind());
+        assertEquals(Set.of(), HomeWorlds.OFF.noCircleWorlds());
+        assertEquals(Set.of(), new HomeWorlds(Map.of(), null, "station").noCircleWorlds(), "off stays off");
     }
 
     @Test

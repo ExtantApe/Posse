@@ -46,6 +46,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * Disconnects players Posse can't let stay, and keeps at it. Another plugin can cancel a kick, so the kick is tried
  * again for as long as the player is here. Until they have gone they are held: they can't move, use or break anything,
  * chat, run commands, deal or take damage, or use an inventory, and being {@link Pending} they reach nobody.
+ * <p>
+ * A player who is only {@link Pending}, with a move of Posse's still under way, is held back the same way until the
+ * move lands (2026-11-30). Teleports are the one difference: the move itself is a teleport, so a pending player may
+ * teleport, and the home-worlds check decides where to.
  */
 @SuppressWarnings("deprecation")
 public final class Eviction implements Listener {
@@ -61,11 +65,16 @@ public final class Eviction implements Listener {
         void later(Runnable task, long ticks);
 
         void warn(String line);
+
+        /** Takes the player out of everyone's game, and everyone out of theirs. */
+        void conceal(Player player);
     }
 
     /** One stay in the held state, so a retry left over from an earlier stay stops on its own. */
     private static final class Hold {
         boolean trying;
+        /** Whether at least one kick has been made. */
+        boolean tried;
         boolean warned;
     }
 
@@ -81,6 +90,14 @@ public final class Eviction implements Listener {
     public void hold(UUID id) {
         Pending.begin(id);
         held.computeIfAbsent(id, k -> new Hold());
+        conceal(id);
+    }
+
+    private void conceal(UUID id) {
+        quietly(() -> {
+            Player player = host.player(id);
+            if (player != null) host.conceal(player);
+        });
     }
 
     public boolean holds(UUID id) {
@@ -113,14 +130,19 @@ public final class Eviction implements Listener {
         if (player == null) return;
         // The next try is booked first, so nothing that goes wrong below can end the tries.
         host.later(() -> attempt(id, hold, reason), RETRY_TICKS);
-        quietly(player::leaveVehicle);
-        quietly(player::closeInventory);
-        quietly(() -> player.kick(reason));
-        if (held.get(id) == hold && host.player(id) != null && !hold.warned) {
+        // Still here a whole wait after being kicked. Sooner than that says nothing: a real server can list a player
+        // for a moment while a kick is going through.
+        if (hold.tried && !hold.warned) {
             hold.warned = true;
             host.warn("A disconnect didn't go through, perhaps because another plugin cancelled it. "
                     + "The player is held in place while Posse keeps trying.");
         }
+        hold.tried = true;
+        // Again each time, for anyone who has joined since.
+        conceal(id);
+        quietly(player::leaveVehicle);
+        quietly(player::closeInventory);
+        quietly(() -> player.kick(reason));
     }
 
     private static void quietly(Runnable step) {
@@ -131,8 +153,13 @@ public final class Eviction implements Listener {
         }
     }
 
+    /** Held, or waiting for a move to land. Safe to ask from the chat thread. */
+    private boolean frozen(UUID id) {
+        return holds(id) || Pending.has(id);
+    }
+
     private void stop(Cancellable event, Entity who) {
-        if (who != null && holds(who.getUniqueId())) event.setCancelled(true);
+        if (who != null && frozen(who.getUniqueId())) event.setCancelled(true);
     }
 
     /** A held player was never meant to be here, so nobody is told they left. */
@@ -153,9 +180,10 @@ public final class Eviction implements Listener {
         stop(event, event.getPlayer());
     }
 
+    /** Held players only, because Posse's own move of a pending player is a teleport. */
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onTeleport(PlayerTeleportEvent event) {
-        stop(event, event.getPlayer());
+        if (holds(event.getPlayer().getUniqueId())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
@@ -226,13 +254,25 @@ public final class Eviction implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onChat(AsyncChatEvent event) {
-        if (!holds(event.getPlayer().getUniqueId())) return;
+        if (!frozen(event.getPlayer().getUniqueId())) return;
         event.setCancelled(true);
         quietly(() -> event.viewers().clear());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onCommand(PlayerCommandPreprocessEvent event) {
+        stop(event, event.getPlayer());
+    }
+
+    /** Hitting a painting, an item frame or a vehicle isn't always damage, so the swing is stopped too. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPreAttack(io.papermc.paper.event.player.PrePlayerAttackEntityEvent event) {
+        stop(event, event.getPlayer());
+    }
+
+    /** Arrows have their own pickup event. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPickupArrow(org.bukkit.event.player.PlayerPickupArrowEvent event) {
         stop(event, event.getPlayer());
     }
 

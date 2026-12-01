@@ -9,12 +9,12 @@ import java.util.function.Predicate;
  * Keeps players in the worlds their circles belong in (D290, 2026-11-25). Players rejoin where they logged out, so
  * this only steps in when that world isn't one their circle allows. Nothing moves unless {@code home-worlds} is set.
  * <p>
- * The rules, in order:
+ * Each circle's entry either lists worlds or says it has no limits (owner, 2026-11-30). The rules, in order:
  * <ol>
- *   <li>A player in no circle may be in the worlds of the {@code no-circle} entry.</li>
- *   <li>A player in any circle that has no entry is never moved. That covers the visitor in both a kids' and an adults'
- *       circle, and every adult group.</li>
- *   <li>Otherwise every circle they hold has an entry, and they may be in any of those worlds.</li>
+ *   <li>A player in any circle with no limits is never moved, whatever their other circles say.</li>
+ *   <li>Otherwise they may be in any world listed by any of their circles. A circle with no usable entry adds none.</li>
+ *   <li>A player whose circles add nothing, or who is in no circle, may be in the worlds of the {@code no-circle}
+ *       entry. With no such entry they may only be in the lobby.</li>
  *   <li>Anywhere else, they go to the server's lobby (D368, 2026-11-30), but only if one is named, it is in the worlds
  *       they may be in, and it is loaded.</li>
  *   <li>Fails closed: otherwise the answer is to disconnect them. No other world is ever chosen, the main world
@@ -22,10 +22,21 @@ import java.util.function.Predicate;
  * </ol>
  */
 public final class HomeWorlds {
-    /** Where a group's players may be, and an optional line to tell the ones who are moved to the lobby. */
-    public record Entry(Set<String> worlds, String message) {
+    /**
+     * Where a group's players may be, and an optional line to tell the ones who are moved to the lobby. An unlimited
+     * entry lists no worlds: its players are never moved.
+     */
+    public record Entry(Set<String> worlds, String message, boolean unlimited) {
         public Entry {
             worlds = Set.copyOf(worlds);
+        }
+
+        public Entry(Set<String> worlds, String message) {
+            this(worlds, message, false);
+        }
+
+        public static Entry noLimits() {
+            return new Entry(Set.of(), null, true);
         }
     }
 
@@ -74,6 +85,7 @@ public final class HomeWorlds {
     private final List<String> orderedKeys;
     private final Entry noCircle;
     private final String lobby;
+    private final Set<String> broken;
 
     /** The same, on a server that names no lobby. */
     public HomeWorlds(Map<String, Entry> inOrder, Entry noCircle) {
@@ -86,6 +98,12 @@ public final class HomeWorlds {
      * @param lobby    the server's lobby world, or empty for none
      */
     public HomeWorlds(Map<String, Entry> inOrder, Entry noCircle, String lobby) {
+        this(inOrder, noCircle, lobby, Set.of());
+    }
+
+    /** @param broken circles whose entry was written and can't be used. They add nothing, and the rules stay on. */
+    public HomeWorlds(Map<String, Entry> inOrder, Entry noCircle, String lobby, Set<String> broken) {
+        this.broken = Set.copyOf(broken);
         this.lobby = lobby == null ? "" : lobby;
         this.byCircle = Map.copyOf(inOrder);
         this.orderedKeys = List.copyOf(inOrder.keySet());
@@ -93,7 +111,12 @@ public final class HomeWorlds {
     }
 
     public boolean enabled() {
-        return !byCircle.isEmpty() || noCircle != null;
+        return !byCircle.isEmpty() || noCircle != null || !broken.isEmpty();
+    }
+
+    /** Circles whose entry can't be used. */
+    public Set<String> broken() {
+        return broken;
     }
 
     public Map<String, Entry> byCircle() {
@@ -109,9 +132,21 @@ public final class HomeWorlds {
         return lobby;
     }
 
-    /** The worlds players in no circle may be in. Empty when there is no no-circle entry. */
+    /**
+     * The worlds players in no circle may be in. With no no-circle entry that is the lobby and nowhere else, or no world
+     * at all when no lobby is named. Empty when home worlds is off.
+     */
     public Set<String> noCircleWorlds() {
-        return noCircle == null ? Set.of() : noCircle.worlds();
+        return enabled() ? noCircleEntry().worlds() : Set.of();
+    }
+
+    /**
+     * The rule for players in no circle, whether or not the config spells it out (2026-11-30). A player whose groups a
+     * permissions plugin doesn't report looks the same as one in no group, so leaving the entry out must not open
+     * every world to them.
+     */
+    private Entry noCircleEntry() {
+        return noCircle != null ? noCircle : new Entry(lobby.isEmpty() ? Set.of() : Set.of(lobby), null);
     }
 
     /** One line for each world named here that isn't loaded, saying what to do. Empty when it's off. */
@@ -138,16 +173,20 @@ public final class HomeWorlds {
     }
 
     /**
-     * Whether these rules can ever move this player: home worlds are on and either the player is in no circle and
-     * there is a no-circle entry, or every circle they hold has an entry. A player in a circle with no entry, such as
-     * an adult, is never moved, so there is nothing to wait for.
+     * Whether these rules can ever move this player: home worlds are on and none of their circles has no limits. A
+     * player with an unlimited circle is never moved, so there is nothing to wait for.
      */
     public boolean governs(Reach reach, Subject who) {
         if (!enabled() || reach == null || !reach.active()) return false;
-        List<String> circles = reach.circlesOf(who);
-        if (circles.isEmpty()) return noCircle != null;
-        for (String circle : circles) if (!byCircle.containsKey(circle)) return false;
-        return true;
+        return !unlimited(reach.circlesOf(who));
+    }
+
+    private boolean unlimited(List<String> circles) {
+        for (String circle : circles) {
+            Entry e = byCircle.get(circle);
+            if (e != null && e.unlimited()) return true;
+        }
+        return false;
     }
 
     /**
@@ -161,23 +200,23 @@ public final class HomeWorlds {
     public Move decide(Reach reach, Subject who, String atWorld, Predicate<String> exists) {
         if (!enabled() || reach == null || !reach.active()) return null;
         List<String> circles = reach.circlesOf(who);
-        if (circles.isEmpty()) {
-            if (noCircle == null) return null;
-            Set<String> open = noCircleWorlds();
-            if (open.contains(atWorld)) return null;
-            return move(noCircle.message(), open, exists, Kind.NO_CIRCLE);
-        }
+        if (unlimited(circles)) return null;
         Entry first = null;
         Set<String> allowed = new java.util.HashSet<>();
         for (String circle : orderedKeys) {
             if (circles.contains(circle)) {
                 Entry e = byCircle.get(circle);
+                if (e == null) continue;
                 if (first == null) first = e;
                 allowed.addAll(e.worlds());
             }
         }
-        for (String circle : circles) if (!byCircle.containsKey(circle)) return null;
-        if (first == null || allowed.contains(atWorld)) return null;
+        if (first == null) {
+            Entry none = noCircleEntry();
+            if (none.worlds().contains(atWorld)) return null;
+            return move(none.message(), none.worlds(), exists, Kind.NO_CIRCLE);
+        }
+        if (allowed.contains(atWorld)) return null;
         return move(first.message(), allowed, exists, Kind.LOBBY);
     }
 

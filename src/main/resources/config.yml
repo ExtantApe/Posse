@@ -27,10 +27,20 @@ presence: everyone
 # adults' world. Off unless this section is here. A teleport, portal or ride into a world a player may not be in
 # is refused. Anyone found in such a world is moved: on join, on respawn, after a world change that got past the
 # refusal, and after a reload. Needs at least one circle.
-#   - An entry per circle, with the worlds its players may be in. A player in any circle with no entry is never
-#     moved, so a visitor in both a kids' and an adults' circle is left alone.
-#   - no-circle: the worlds players in no circle at all may be in. Pair it with circle-only-worlds for a
-#     circle-only station.
+#   - One entry for each circle, with one of these two lines:
+#       worlds: [first_world, second_world]    the circle's players may be in these worlds
+#       unlimited: true                        no limits: its players are never moved
+#   - A player in any unlimited circle has no limits, even if they're in a limited circle too. Anyone else may be
+#     in every world listed by any of their circles.
+#   - A circle with no entry adds no worlds and lifts no limits. So does an entry with both lines, neither line,
+#     or unlimited set to anything but true. Posse names it in the log and in /posse status. A player whose
+#     circles all add nothing is treated like a player in no circle.
+#   - no-circle: the worlds players in no circle may be in. It always needs worlds and can't be unlimited. Pair it
+#     with circle-only-worlds for a circle-only station. Without this entry those players may be only in
+#     lobby-world, and are disconnected if there is none. That includes anyone whose groups your permissions
+#     plugin doesn't report.
+#   - Upgrading from an earlier version: a circle with no entry, such as your adults, used to be left alone.
+#     It is now limited until you give it unlimited: true.
 #   - message (optional): the line a player gets when they're moved to the lobby, in MiniMessage. <world> is
 #     the lobby's name.
 # A player found anywhere else goes to lobby-world, below, or is disconnected. Put the lobby in each list.
@@ -42,6 +52,8 @@ presence: everyone
 #     kids:
 #       worlds: [kids_world, kids_world_nether, kids_world_the_end, lobby_world]
 #       message: "<gray>Welcome! You're in the lobby."
+#     adults:
+#       unlimited: true
 #     no-circle:
 #       worlds: [station, lobby_world]
 home-worlds: {}

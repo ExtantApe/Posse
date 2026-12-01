@@ -142,9 +142,6 @@ class SettingsLoaderTest {
     @Test
     void homeWorldsMistakesAreErrorsSoNothingHalfAppliesToKids() {
         for (String bad : java.util.List.of(
-                "circles: [kids]\nhome-worlds:\n  kids: { message: Hi }\n",
-                "circles: [kids]\nhome-worlds:\n  kids: { fallback: a }\n",
-                "circles: [kids]\nhome-worlds:\n  kids: { worlds: [] }\n",
                 "circles: [kids]\nhome-worlds:\n  grown: { worlds: [a] }\n",
                 "circles: [kids]\nhome-worlds:\n  no-circle: {}\n",
                 "circles: [kids]\nhome-worlds:\n  no-circle: { worlds: [], fallback: station }\n",
@@ -166,8 +163,23 @@ class SettingsLoaderTest {
     }
 
     @Test
+    void aMissingNoCircleEntryIsNamedWithWhatHappensMeanwhile() {
+        SettingsLoader.Result r = load("circles: [kids]\nlobby-world: hub\nhome-worlds:\n  kids: { worlds: [kidland, hub] }\n", null, null);
+        assertTrue(r.ok(), r.errors().toString());
+        assertEquals(1, r.warnings().size(), r.warnings().toString());
+        String line = r.warnings().getFirst();
+        assertTrue(line.contains("home-worlds.no-circle is missing"), line);
+        assertTrue(line.contains("may only be in the lobby \"hub\""), line);
+
+        SettingsLoader.Result none = load("circles: [kids]\nhome-worlds:\n  kids: { worlds: [kidland] }\n", null, null);
+        String all = none.warnings().toString();
+        assertTrue(all.contains("home-worlds.no-circle is missing"), all);
+        assertTrue(all.contains("players in no circle are disconnected"), all);
+    }
+
+    @Test
     void homeWorldsWithNoLobbyWarnThatPlayersWillBeDisconnected() {
-        SettingsLoader.Result r = load("circles: [kids]\nhome-worlds:\n  kids: { worlds: [kidland] }\n", null, null);
+        SettingsLoader.Result r = load("circles: [kids]\nhome-worlds:\n  kids: { worlds: [kidland] }\n  no-circle: { worlds: [station] }\n", null, null);
         assertTrue(r.ok(), r.errors().toString());
         assertEquals(1, r.warnings().size(), r.warnings().toString());
         assertTrue(r.warnings().getFirst().contains("lobby-world isn't set"), r.warnings().toString());

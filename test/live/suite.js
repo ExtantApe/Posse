@@ -327,9 +327,12 @@ async function presence() {
   let bad = presenceBad(reaches);
   check(`each of ${NAMES.length} players lists exactly the players they can reach`, bad.length === 0, bad.slice(0, 12).join('; '));
   const marks = Object.fromEntries(all().map((b) => [b.name, b.mark()]));
-  bots.N2.quit(); await sleep(1500);
-  const sawLeave = all().filter((b) => b.name !== 'N2' && b.heard('N2 left the game', marks[b.name])).map((b) => b.name).sort();
   const wantSee = NAMES.filter((b) => b !== 'N2' && reaches(b, 'N2')).sort();
+  bots.N2.quit();
+  // A loaded machine can be slow, so wait for those who should be told, then a little longer for anyone who shouldn't.
+  for (const n of wantSee) await bots[n].waitFor('N2 left the game', 8000, marks[n]);
+  await sleep(1500);
+  const sawLeave = all().filter((b) => b.name !== 'N2' && b.heard('N2 left the game', marks[b.name])).map((b) => b.name).sort();
   check('only players who can reach N2 see that N2 left', JSON.stringify(sawLeave) === JSON.stringify(wantSee), `saw ${sawLeave}, want ${wantSee}`);
   const m2 = Object.fromEntries(all().filter((b) => b.name !== 'N2').map((b) => [b.name, b.mark()]));
   bots.N2 = new Bot('N2', +port); await bots.N2.spawned; await sleep(500);
@@ -433,6 +436,7 @@ async function pausedOnBrokenStart() {
   const until = Date.now() + 10000;
   while (Date.now() < until && !refused.ended) await sleep(100);
   check('while paused, a player without posse.bypass is refused with a kind message', !!refused.ended && /safety rules didn't load, so joining is paused/.test(refused.kicked || ''), refused.kicked);
+  check('and the log says why the join was refused, without naming them', /A join was refused because Posse's safety rules aren't loaded/.test(s.log) && !/Posse\][^\n]*\bN1\b/.test(s.log));
   // Only posse.bypass gets in. Chat, private messages and the player list stay paused for them too.
   for (const n of ['R1', 'R2']) await lp(`user ${n} permission set posse.bypass true`);
   s.cmd('op R2'); await sleep(300);
@@ -564,7 +568,7 @@ async function graves() {
   // README: "Blocked text is never logged or stored." The words the filter test used must not be in the server log.
   const leaked = ['sh1t', 'b1tch'].filter((w) => s.log.toLowerCase().includes(w));
   check('filtered words never reach the server log', leaked.length === 0, leaked.join(', '));
-  const errors = s.errors().filter((l) => !/config.yml: isn't valid YAML|couldn't read its config|config couldn't be read|The config has problems|SEVERE.*Posse.*(YAML|paused|kept)/.test(l));
+  const errors = s.errors().filter((l) => !/config.yml: isn't valid YAML|couldn't read its config|config couldn't be read|The config has problems|A join was refused because Posse's safety rules aren't loaded|SEVERE.*Posse.*(YAML|paused|kept)/.test(l));
   check('no errors or exceptions in the log', errors.length === 0, errors.slice(0, 8).join(' || '));
   check('no test player died and respawned elsewhere', !/HRT death /.test(s.log), (s.log.match(/.*HRT death .*/) || [''])[0]);
   const kicked = all().filter((b) => b.kicked);

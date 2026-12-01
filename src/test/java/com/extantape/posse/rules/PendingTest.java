@@ -62,11 +62,13 @@ class PendingTest {
     void homeWorldsOnlyWaitsForPlayersItCanMove() {
         Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
         by.put("kids", new HomeWorlds.Entry(Set.of("kidland"), null));
+        assertTrue(new HomeWorlds(by, null).governs(reach, player("Ada", "main", circle("adults"))), "a circle with no entry");
+        by.put("adults", HomeWorlds.Entry.noLimits());
         HomeWorlds home = new HomeWorlds(by, null);
         assertTrue(home.governs(reach, player("Kit", "main", circle("kids"))));
         assertFalse(home.governs(reach, player("Ada", "main", circle("adults"))));
         assertFalse(home.governs(reach, player("Vee", "main", circle("kids"), circle("adults"))));
-        assertFalse(home.governs(reach, player("New", "main")));
+        assertTrue(home.governs(reach, player("New", "main")), "no no-circle entry still means lobby only");
         HomeWorlds withStation = new HomeWorlds(by, new HomeWorlds.Entry(Set.of("station"), null));
         assertTrue(withStation.governs(reach, player("New", "main")));
         assertFalse(HomeWorlds.OFF.governs(reach, player("Kit", "main", circle("kids"))));

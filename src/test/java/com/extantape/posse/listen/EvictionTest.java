@@ -81,6 +81,18 @@ class EvictionTest {
         assertTrue(server.retries.isEmpty());
     }
 
+    /** Found on a real server: the player is still listed for a moment after a kick that is going through. */
+    @Test
+    void aKickThatTakesAMomentIsNotReportedAsCancelled() {
+        kit.kickLandsLater = true;
+        eviction.now(kit.id, WHY);
+        assertTrue(server.warnings.isEmpty(), "too soon to say it didn't go through");
+        quit(kit);
+        server.retry();
+        assertTrue(server.warnings.isEmpty());
+        assertEquals(1, kit.kicks.size());
+    }
+
     @Test
     void askingTwiceStartsOnlyOneRoundOfTries() {
         kit.kickCancelled = true;
@@ -129,6 +141,54 @@ class EvictionTest {
         assertTrue(teleport.isCancelled());
     }
 
+    private static <E extends org.bukkit.event.Event & Cancellable> boolean cancels(java.util.function.Consumer<E> handler, E event) {
+        handler.accept(event);
+        return event.isCancelled();
+    }
+
+    @Test
+    void aPlayerWhoseMoveIsPendingCannotMoveOrActEvenThoughTheyArentBeingDisconnected() {
+        Pending.begin(kit.id);
+        Location a = new Location(main, 0, 64, 0);
+        Location b = new Location(main, 1, 64, 0);
+        org.bukkit.entity.Entity boat = Fakes.vehicle();
+        assertTrue(cancels(eviction::onMove, new PlayerMoveEvent(kit.player, a, b)));
+        assertTrue(cancels(eviction::onPortal, new org.bukkit.event.player.PlayerPortalEvent(kit.player, a, b)));
+        assertTrue(cancels(eviction::onMount, new org.bukkit.event.entity.EntityMountEvent(kit.player, boat)));
+        assertTrue(cancels(eviction::onCommand, new org.bukkit.event.player.PlayerCommandPreprocessEvent(kit.player, "/home",
+                new java.util.HashSet<>())));
+        assertTrue(cancels(eviction::onPreAttack, new io.papermc.paper.event.player.PrePlayerAttackEntityEvent(kit.player, boat, true)));
+        assertTrue(cancels(eviction::onChat, new io.papermc.paper.event.player.AsyncChatEvent(false, kit.player,
+                new java.util.HashSet<>(), io.papermc.paper.chat.ChatRenderer.defaultRenderer(), Component.text("hi"),
+                Component.text("hi"), null)));
+
+        assertFalse(cancels(eviction::onMove, new PlayerMoveEvent(sam.player, a, b)), "others carry on");
+        assertFalse(cancels(eviction::onTeleport, new PlayerTeleportEvent(kit.player, a, b)),
+                "Posse's own move has to go through; where it may lead is the home-worlds check's business");
+
+        Pending.end(kit.id);
+        assertFalse(cancels(eviction::onMove, new PlayerMoveEvent(kit.player, a, b)), "free again once it's over");
+        assertFalse(cancels(eviction::onMount, new org.bukkit.event.entity.EntityMountEvent(kit.player, boat)));
+    }
+
+    @Test
+    void aPendingPlayerWhoQuitsKeepsTheQuitLineForPresenceToDecide() {
+        Pending.begin(kit.id);
+        assertNotNull(quit(kit).quitMessage());
+    }
+
+    @Test
+    void holdingSomeoneHidesThemAndEveryFurtherTryHidesThemAgain() {
+        kit.kickCancelled = true;
+        eviction.hold(kit.id);
+        assertEquals(List.of("Kit"), server.concealed);
+        server.concealed.clear();
+        eviction.now(kit.id, WHY);
+        server.concealed.clear();
+        server.retry();
+        assertEquals(List.of("Kit"), server.concealed);
+    }
+
     /** The server calls these for us, so this pins which events are covered and that each has the last word. */
     @Test
     void everyWayToActIsCoveredAtTheHighestPriority() {
@@ -141,7 +201,7 @@ class EvictionTest {
                         "ProjectileLaunchEvent", "AsyncChatEvent", "PlayerCommandPreprocessEvent", "SignChangeEvent",
                         "PlayerEditBookEvent", "EntityDamageEvent", "PlayerDropItemEvent", "EntityPickupItemEvent",
                         "PlayerSwapHandItemsEvent", "InventoryOpenEvent", "InventoryClickEvent", "InventoryDragEvent",
-                        "PlayerQuitEvent"),
+                        "PlayerQuitEvent", "PrePlayerAttackEntityEvent", "PlayerPickupArrowEvent"),
                 handlers.stream().map(m -> m.getParameterTypes()[0].getSimpleName()).collect(Collectors.toSet()));
         for (Method m : handlers) {
             EventHandler how = m.getAnnotation(EventHandler.class);

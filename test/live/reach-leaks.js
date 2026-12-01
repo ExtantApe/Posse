@@ -17,6 +17,8 @@ lobby-world: kidland
 home-worlds:
   kids:
     worlds: [kidland]
+  adults:
+    unlimited: true
   no-circle:
     worlds: [station]
 `;

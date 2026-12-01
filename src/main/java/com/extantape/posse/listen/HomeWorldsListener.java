@@ -27,12 +27,15 @@ import org.bukkit.event.player.PlayerTeleportEvent;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
 /**
  * Applies {@link HomeWorlds} (D290): on join, on respawn, and to everyone online when the rules are read. A teleport,
@@ -43,6 +46,9 @@ import java.util.UUID;
 public final class HomeWorldsListener implements Listener {
     /** What a disconnected player reads. */
     static final String SORRY = "Sorry, we couldn't get you to your world. Please join again.";
+
+    /** How long a move of Posse's own may take before the player is disconnected: ten seconds. */
+    static final long MOVE_TIMEOUT_TICKS = 200;
 
     /** What this listener needs from the server and from Posse, so tests can stand in for both. */
     interface Host extends Eviction.Host {
@@ -69,9 +75,15 @@ public final class HomeWorldsListener implements Listener {
     private final Eviction eviction;
     /** Players whose delayed first-join check hasn't run. Only that check ends their pending state. */
     private final Set<UUID> waiting = new HashSet<>();
-    /** Players with a move of Posse's own under way. Its end releases or disconnects them. */
-    private final Set<UUID> moving = new HashSet<>();
+    /**
+     * Players with a move of Posse's own under way, each with a token for that one move, so the end of a move from an
+     * earlier stay does nothing. The move's end, or its time limit, releases or disconnects them.
+     */
+    private final Map<UUID, Object> moving = new HashMap<>();
+    /** Teleports already refused, so a refusal that is taken back can be told from another plugin's. */
+    private final Set<Cancellable> refused = Collections.newSetFromMap(new WeakHashMap<>());
     private boolean warnedUnsure;
+    private boolean warnedTakenBack;
 
     public HomeWorldsListener(PossePlugin plugin, Eviction eviction) {
         this(hostOf(plugin), eviction);
@@ -116,6 +128,10 @@ public final class HomeWorldsListener implements Listener {
 
             @Override public void warn(String line) {
                 plugin.getLogger().warning(line);
+            }
+
+            @Override public void conceal(Player player) {
+                plugin.conceal(player);
             }
 
             @Override public void announce(Player player) {
@@ -187,10 +203,10 @@ public final class HomeWorldsListener implements Listener {
         }
         UUID id = player.getUniqueId();
         boolean governed = mayBeMoved(player);
-        if (governed) Pending.begin(id);
+        if (governed && !Pending.has(id)) hide(player);
         waiting.add(id);
         // The task keeps the ID, not the Player, so a player who quit and came back is never mistaken for this one.
-        host.later(() -> {
+        host.later(() -> guarded(id, () -> {
             waiting.remove(id);
             Player now = host.player(id);
             if (now == null) {
@@ -198,7 +214,39 @@ public final class HomeWorldsListener implements Listener {
                 return;
             }
             checkAfterJoin(now, governed);
-        }, delay);
+        }), delay);
+    }
+
+    /** Makes a player pending: out of any seat or open inventory, and out of everyone's game (2026-11-30). */
+    private void hide(Player player) {
+        settle(player);
+        quietly(host::refresh);
+    }
+
+    /** Pending, and stopped where they are. The caller brings the player list up to date. */
+    private void settle(Player player) {
+        Pending.begin(player.getUniqueId());
+        quietly(player::leaveVehicle);
+        quietly(player::closeInventory);
+    }
+
+    private static void quietly(Runnable step) {
+        try {
+            step.run();
+        } catch (RuntimeException e) {
+            // The player is pending either way, and the list catches up on its timer.
+        }
+    }
+
+    /** Runs a check. If it breaks, the player is disconnected, never left waiting for something that won't come. */
+    private void guarded(UUID id, Runnable check) {
+        try {
+            check.run();
+        } catch (RuntimeException e) {
+            host.warn("A home-worlds check failed, so the player was disconnected.");
+            moving.remove(id);
+            eviction.nextTick(id, Component.text(SORRY));
+        }
     }
 
     /** Whether the rules could ever move this player. If that can't be worked out, they could. */
@@ -225,12 +273,17 @@ public final class HomeWorldsListener implements Listener {
         if (eviction.holds(id)) return;
         Pending.end(id);
         Player player = host.player(id);
-        if (player != null) host.announce(player);
+        if (player == null) return;
+        try {
+            host.announce(player);
+        } catch (RuntimeException e) {
+            host.warn("A join line held back during a home-worlds check couldn't be sent.");
+        }
     }
 
     private void checkAfterJoin(Player player, boolean alreadyPending) {
         UUID id = player.getUniqueId();
-        if (eviction.holds(id) || moving.contains(id)) return;
+        if (eviction.holds(id) || moving.containsKey(id)) return;
         HomeWorlds.Move move = judge(player, player.getWorld().getName());
         if (move == null) {
             if (alreadyPending || Pending.has(id)) release(id);
@@ -256,23 +309,49 @@ public final class HomeWorldsListener implements Listener {
             else eviction.now(id, Component.text(SORRY));
             return;
         }
-        Pending.begin(id);
-        moving.add(id);
-        // A teleport that ends in an error counts as one that didn't go through.
-        player.teleportAsync(to).whenComplete((ok, error) -> host.nextTick(() -> {
-            moving.remove(id);
-            Player now = host.player(id);
-            if (now == null || eviction.holds(id)) return;
-            // Looked at again where they really are, because another plugin may have changed where the move landed.
-            if (error == null && Boolean.TRUE.equals(ok) && judge(now, now.getWorld().getName()) == null) {
-                tell(now, move);
-                if (!waiting.contains(id)) release(id);
-            } else {
-                // Fail closed: a player who must not stay here and couldn't be moved is sent off, never left in place.
-                host.warn("A home-worlds move " + when + " didn't go through, so the player was disconnected instead of being left there.");
+        if (!Pending.has(id)) hide(player);
+        Object thisMove = new Object();
+        moving.put(id, thisMove);
+        try {
+            host.later(() -> {
+                if (!moving.remove(id, thisMove) || host.player(id) == null || eviction.holds(id)) return;
+                host.warn("A home-worlds move " + when + " didn't finish in time, so the player was disconnected.");
                 eviction.now(id, Component.text(SORRY));
+            }, MOVE_TIMEOUT_TICKS);
+            // A teleport that ends in an error counts as one that didn't go through.
+            player.teleportAsync(to).whenComplete((ok, error) -> host.nextTick(() -> {
+                if (moving.remove(id, thisMove)) {
+                    guarded(id, () -> arrive(id, move, when, error == null && Boolean.TRUE.equals(ok)));
+                }
+            }));
+        } catch (RuntimeException e) {
+            moving.remove(id);
+            host.warn(didNotGoThrough(when));
+            if (nextTick) eviction.nextTick(id, Component.text(SORRY));
+            else eviction.now(id, Component.text(SORRY));
+        }
+    }
+
+    private static String didNotGoThrough(String when) {
+        return "A home-worlds move " + when + " didn't go through, so the player was disconnected instead of being left there.";
+    }
+
+    private void arrive(UUID id, HomeWorlds.Move move, String when, boolean landed) {
+        Player now = host.player(id);
+        if (now == null || eviction.holds(id)) return;
+        // Looked at again where they really are, because another plugin may have changed where the move landed.
+        if (landed && judge(now, now.getWorld().getName()) == null) {
+            try {
+                tell(now, move);
+            } catch (RuntimeException e) {
+                host.warn("A moved player couldn't be told why they were moved.");
             }
-        }));
+            if (!waiting.contains(id)) release(id);
+        } else {
+            // Fail closed: a player who must not stay here and couldn't be moved is sent off, never left in place.
+            host.warn(didNotGoThrough(when));
+            eviction.now(id, Component.text(SORRY));
+        }
     }
 
     /**
@@ -311,13 +390,13 @@ public final class HomeWorldsListener implements Listener {
         Player player = event.getPlayer();
         UUID id = player.getUniqueId();
         if (eviction.holds(id)) return;
-        if (judge(player, player.getWorld().getName()) != null) Pending.begin(id);
-        host.nextTick(() -> checkAfterWorldChange(id));
+        if (judge(player, player.getWorld().getName()) != null && !Pending.has(id)) hide(player);
+        host.nextTick(() -> guarded(id, () -> checkAfterWorldChange(id)));
     }
 
     private void checkAfterWorldChange(UUID id) {
         Player player = host.player(id);
-        if (player == null || eviction.holds(id) || moving.contains(id)) return;
+        if (player == null || eviction.holds(id) || moving.containsKey(id)) return;
         HomeWorlds.Move move = judge(player, player.getWorld().getName());
         if (move == null) {
             // Pending from the moment they changed world, and allowed after all. A first-join wait runs its course.
@@ -337,10 +416,14 @@ public final class HomeWorldsListener implements Listener {
         boolean hid = false;
         for (Player player : List.copyOf(host.online())) {
             UUID id = player.getUniqueId();
-            if (eviction.holds(id) || moving.contains(id)) continue;
+            if (eviction.holds(id) || moving.containsKey(id)) continue;
             HomeWorlds.Move move = judge(player, player.getWorld().getName());
-            if (move == null) continue;
-            Pending.begin(id);
+            if (move == null) {
+                // Pending with nothing left to end it would leave them frozen.
+                if (Pending.has(id) && !waiting.contains(id)) release(id);
+                continue;
+            }
+            if (!Pending.has(id)) settle(player);
             hid = true;
             if (!waiting.contains(id)) leaving.put(player, move);
         }
@@ -351,34 +434,101 @@ public final class HomeWorldsListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
-        guard(event.getPlayer(), event.getTo(), event);
+        if (forbidden(event.getPlayer(), event.getTo())) {
+            refuse(event);
+            event.setTo(event.getFrom());
+        }
     }
 
     /** Portals have their own list of listeners, so the teleport check above never hears of them. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPortal(PlayerPortalEvent event) {
-        guard(event.getPlayer(), event.getTo(), event);
+        if (forbidden(event.getPlayer(), event.getTo())) {
+            refuse(event);
+            event.setTo(event.getFrom());
+        }
     }
 
     /** A boat, minecart or mount that takes its riders with it. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityTeleport(EntityTeleportEvent event) {
-        guard(event.getEntity(), event.getTo(), event);
+        if (forbidden(event.getEntity(), event.getTo())) {
+            refuse(event);
+            event.setTo(event.getFrom());
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onEntityPortal(EntityPortalEvent event) {
-        guard(event.getEntity(), event.getTo(), event);
+        if (forbidden(event.getEntity(), event.getTo())) {
+            refuse(event);
+            event.setTo(event.getFrom());
+        }
     }
 
-    /** Refuses a teleport that would take any player aboard somewhere they may not be. */
-    private void guard(Entity mover, Location to, Cancellable event) {
-        for (Player player : aboard(mover, new ArrayList<>())) {
-            if (!mayArrive(player, to)) {
-                event.setCancelled(true);
-                return;
-            }
+    /*
+     * The last look, after every other priority (2026-11-30). Another plugin can take a refusal back, or change where a
+     * teleport leads after the check above. These run even on cancelled events, and put the refusal back along with the
+     * starting point. The check after a world change covers a plugin that gets in later still.
+     */
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onTeleportLast(PlayerTeleportEvent event) {
+        if (mustPutBack(event, event.getPlayer(), event.getTo(), event.getFrom())) {
+            event.setCancelled(true);
+            event.setTo(event.getFrom());
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPortalLast(PlayerPortalEvent event) {
+        if (mustPutBack(event, event.getPlayer(), event.getTo(), event.getFrom())) {
+            event.setCancelled(true);
+            event.setTo(event.getFrom());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntityTeleportLast(EntityTeleportEvent event) {
+        if (mustPutBack(event, event.getEntity(), event.getTo(), event.getFrom())) {
+            event.setCancelled(true);
+            event.setTo(event.getFrom());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntityPortalLast(EntityPortalEvent event) {
+        if (mustPutBack(event, event.getEntity(), event.getTo(), event.getFrom())) {
+            event.setCancelled(true);
+            event.setTo(event.getFrom());
+        }
+    }
+
+    private void refuse(Cancellable event) {
+        event.setCancelled(true);
+        refused.add(event);
+    }
+
+    /** Whether a refusal has to be put back, or a destination changed since the check has to be refused. */
+    private boolean mustPutBack(Cancellable event, Entity mover, Location to, Location from) {
+        boolean ours = refused.contains(event);
+        // Refused here and still exactly as left, or refused by someone else: nothing to do.
+        if (event.isCancelled() && (!ours || (to != null && to.equals(from)))) return false;
+        if (!ours && !forbidden(mover, to)) return false;
+        // Once, because a player standing in a portal asks again and again.
+        if (!warnedTakenBack) {
+            host.warn("Another plugin changed a teleport after Posse had checked it. Posse refused it again.");
+            warnedTakenBack = true;
+        }
+        return true;
+    }
+
+    /** Whether the teleport would take any player aboard somewhere they may not be. */
+    private boolean forbidden(Entity mover, Location to) {
+        for (Player player : aboard(mover, new ArrayList<>())) {
+            if (!mayArrive(player, to)) return true;
+        }
+        return false;
     }
 
     /** The mover if it is a player, and every player riding it, however high they are stacked. */

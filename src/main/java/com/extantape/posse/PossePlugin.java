@@ -86,11 +86,28 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
             @Override public void warn(String line) {
                 getLogger().warning(line);
             }
+
+            @Override public void conceal(Player player) {
+                PossePlugin.this.conceal(player);
+            }
         });
         loginGate = new com.extantape.posse.listen.PausedLoginGate(this::paused, eviction, getLogger()::warning);
         var plugins = getServer().getPluginManager();
         plugins.registerEvents(eviction, this);
         plugins.registerEvents(loginGate, this);
+    }
+
+    // Used even when startup failed and there's no presence listener to hide anyone.
+    public void conceal(Player player) {
+        if (presence != null) {
+            presence.conceal(player);
+            return;
+        }
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (other == player) continue;
+            other.hideEntity(this, player);
+            player.hideEntity(this, other);
+        }
     }
 
     private void start() {
@@ -113,6 +130,11 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         plugins.registerEvents(new PlayerListener(this), this);
         homeWorlds = new com.extantape.posse.listen.HomeWorldsListener(this, eviction);
         plugins.registerEvents(homeWorlds, this);
+        // Registered again once every plugin is up, so its last look at a teleport runs after theirs.
+        Bukkit.getScheduler().runTask(this, () -> {
+            org.bukkit.event.HandlerList.unregisterAll(homeWorlds);
+            plugins.registerEvents(homeWorlds, this);
+        });
         presence = new com.extantape.posse.listen.PresenceListener(this);
         plugins.registerEvents(presence, this);
         plugins.registerEvents(new com.extantape.posse.listen.AnnouncementListener(this), this);
@@ -159,6 +181,11 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
     public void onDisable() {
         getServer().getServicesManager().unregisterAll(this);
         if (presence != null) presence.showAll();
+        else {
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                for (Player other : Bukkit.getOnlinePlayers()) if (viewer != other) viewer.showEntity(this, other);
+            }
+        }
         partners.clear();
         com.extantape.posse.rules.Pending.clear();
     }

@@ -74,6 +74,10 @@ final class Fakes {
         /** Further tries at a disconnect, kept apart so that running the queue can't loop for ever. */
         final ArrayDeque<Runnable> retries = new ArrayDeque<>();
         final List<String> warnings = new ArrayList<>();
+        /** Checks on a move that may never finish, kept apart so they only run when a test lets that long pass. */
+        final ArrayDeque<Runnable> timeouts = new ArrayDeque<>();
+        /** Everyone who was hidden from the game, once for each time. */
+        final List<String> concealed = new ArrayList<>();
 
         Someone add(Someone someone) {
             online.put(someone.id, someone);
@@ -91,6 +95,17 @@ final class Fakes {
             due.forEach(Runnable::run);
         }
 
+        /** Lets a move's time limit pass. */
+        void timeOut() {
+            List<Runnable> due = new ArrayList<>(timeouts);
+            timeouts.clear();
+            due.forEach(Runnable::run);
+        }
+
+        @Override public void conceal(Player player) {
+            concealed.add(player.getName());
+        }
+
         @Override public Player player(UUID id) {
             Someone someone = online.get(id);
             return someone == null || !someone.online ? null : someone.player;
@@ -101,7 +116,8 @@ final class Fakes {
         }
 
         @Override public void later(Runnable task, long ticks) {
-            (ticks == Eviction.RETRY_TICKS ? retries : queued).add(task);
+            if (ticks == HomeWorldsListener.MOVE_TIMEOUT_TICKS) timeouts.add(task);
+            else (ticks == Eviction.RETRY_TICKS ? retries : queued).add(task);
         }
 
         @Override public void warn(String line) {
@@ -120,6 +136,8 @@ final class Fakes {
         boolean permissionsBroken;
         /** Another plugin cancels every kick, so the player stays. */
         boolean kickCancelled;
+        /** As on a real server, the kick goes through only after the call has returned. */
+        boolean kickLandsLater;
         int vehiclesLeft;
         int inventoriesClosed;
         final List<String> kicks = new ArrayList<>();
@@ -129,6 +147,8 @@ final class Fakes {
         /** Where a teleport really lands, if another plugin changes it; null means where it was sent. */
         World teleportLandsIn;
         final List<Entity> passengers = new ArrayList<>();
+        /** The server throws instead of starting a teleport. */
+        boolean teleportThrows;
 
         Someone(String name, World at, String... permissions) {
             this.name = name;
@@ -147,7 +167,7 @@ final class Fakes {
                 }
                 case "kick" -> {
                     kicks.add(text((Component) args[0]));
-                    if (!kickCancelled) online = false;
+                    if (!kickCancelled && !kickLandsLater) online = false;
                     yield null;
                 }
                 case "leaveVehicle" -> {
@@ -163,6 +183,7 @@ final class Fakes {
                     yield null;
                 }
                 case "teleportAsync" -> {
+                    if (teleportThrows) throw new IllegalStateException("made up");
                     Location to = (Location) args[0];
                     teleports.add(to);
                     // As on a server, one that goes through has moved them by the time the caller hears of it.
