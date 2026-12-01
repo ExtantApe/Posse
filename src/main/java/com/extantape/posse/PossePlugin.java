@@ -40,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class PossePlugin extends JavaPlugin implements ReachService {
     private com.extantape.posse.listen.PresenceListener presence;
     private com.extantape.posse.listen.BookListener books;
+    private com.extantape.posse.listen.HomeWorldsListener homeWorlds;
     private PosseCommands commands;
     /** Registered first thing at startup, and removed once Posse has started with working rules; null after that. */
     private com.extantape.posse.listen.PausedLoginGate loginGate;
@@ -110,7 +111,8 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         plugins.registerEvents(books, this);
         Bukkit.getScheduler().runTaskTimer(this, books::sweep, 40L, 40L);
         plugins.registerEvents(new PlayerListener(this), this);
-        plugins.registerEvents(new com.extantape.posse.listen.HomeWorldsListener(this, eviction), this);
+        homeWorlds = new com.extantape.posse.listen.HomeWorldsListener(this, eviction);
+        plugins.registerEvents(homeWorlds, this);
         presence = new com.extantape.posse.listen.PresenceListener(this);
         plugins.registerEvents(presence, this);
         plugins.registerEvents(new com.extantape.posse.listen.AnnouncementListener(this), this);
@@ -128,6 +130,13 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         getServer().getServicesManager().register(ReachService.class, this, this, ServicePriority.Normal);
         commands = new PosseCommands(this);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> commands.register(event.registrar()));
+        // Anyone already online, as after a plugin manager loads Posse. The first read above came before the listeners.
+        recheckHomeWorlds();
+    }
+
+    /** Applies home worlds to everyone online. Does nothing until the listener exists. */
+    private void recheckHomeWorlds() {
+        if (homeWorlds != null) homeWorlds.recheck();
     }
 
     // Leaves Posse enabled and paused. Disabling it would take the join check away with it.
@@ -199,6 +208,7 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         getLogger().info(reach.active()
                 ? "Chat rules are on, with " + reach.circles().size() + (reach.circles().size() == 1 ? " circle. " : " circles. ") + settings.filterSummary()
                 : "No circles are set up, so chat reaches everyone, as in vanilla. " + settings.filterSummary());
+        recheckHomeWorlds();
         return true;
     }
 

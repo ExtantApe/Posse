@@ -5,7 +5,7 @@ Kept by this repo's owning session (Minecraft: Plugins Lead), per `~/Code/CLAUDE
 
 ## 2026-11-30: home worlds and a paused start fail closed (0.11.3)
 
-All rows are fail-closed checks. The 205 unit tests pass. **The bot checks are written and have not been run on any server.**
+All rows are fail-closed checks. The 229 unit tests pass. **The bot checks are written and have not been run on any server.**
 
 | Fail-closed promise | Covered by |
 | --- | --- |
@@ -13,7 +13,10 @@ All rows are fail-closed checks. The 205 unit tests pass. **The bot checks are w
 | Lobby not set, not loaded or not in the group's worlds disconnects, each with its own reason; the main world only as that named, allowed lobby | unit `HomeWorldsTest`, `HomeWorldsListenerTest`; bot `home-worlds.js`, "Lobby" |
 | `lobby-world` and `no-circle.worlds`: default empty, wrong types and an empty or missing list are errors; no lobby, or a lobby missing from a list, warns; an old `fallback` loads with a warning, is never a destination and hides that entry's message | unit `SettingsLoaderTest` |
 | Join: pending at once, nothing told, no join line, kicked on the next tick | unit `HomeWorldsListenerTest`; bot "(rejoin)" and "already standing in the main world" |
-| World change: pending, then kicked, nothing told, no leave line | unit; bot "(world change)" |
+| World change: pending before the event is over, then moved or kicked; unreadable permissions kick | unit `HomeWorldsListenerTest` only; the bot helper can't make a world change that skips the refusal |
+| Teleport, portal and ride into a forbidden world are refused, including stacked riders; refused when it can't be decided or there's no destination world; checked at HIGHEST; paused lets only bypass teleport | unit with stand-in events; bot `home-worlds.js`, "Teleports into a world the player may not be in are refused" and first-spawn placement (plain teleports only; no portal or ride bot check) |
+| A reload or start applies to people online: pending and off the list before any move, allowed players left alone, first-join waits kept, one unreadable player doesn't stop the rest | unit `HomeWorldsListenerTest` (the re-check); the calls from `reload()` and `start()` have no unit test; bot "A reload that tightens the rules" and "(reload)" cover `reload`, nothing covers `start` with players online |
+| A move that reports success but lands somewhere forbidden disconnects | unit only |
 | Respawn: pending, kicked on the next tick; the respawn points back at an allowed death world, and is left alone when there is none | unit; bot "(respawn)" (disconnect only) |
 | A lobby that is really unloaded disconnects, and the player is not saved in another world | bot "A lobby that really is unloaded" |
 | An old `fallback` line on a running server warns, and the player goes to the lobby | unit `SettingsLoaderTest`; bot "Lobby" |

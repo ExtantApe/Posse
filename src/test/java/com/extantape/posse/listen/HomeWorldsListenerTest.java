@@ -6,21 +6,32 @@ import com.extantape.posse.rules.Reach;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Cancellable;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.entity.EntityPortalEvent;
+import org.bukkit.event.entity.EntityTeleportEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -39,6 +50,14 @@ class HomeWorldsListenerTest {
         final List<String> told = new ArrayList<>();
         final List<String> announced = new ArrayList<>();
         boolean paused;
+        /** Home worlds isn't set in the config. */
+        boolean off;
+        /** The rules can't be read when asked. */
+        boolean broken;
+        /** How often the player list was asked to catch up. */
+        int refreshes;
+        /** Who was already pending each time it was. */
+        final List<String> hiddenAtRefresh = new ArrayList<>();
         String lobby = "station";
         /** The worlds kids may be in. */
         Set<String> kidWorlds = Set.of("kidland", "kidland_nether", "station");
@@ -54,7 +73,9 @@ class HomeWorldsListenerTest {
         }
 
         @Override public HomeWorlds home() {
+            if (broken) throw new IllegalStateException("made up");
             if (paused) return null;
+            if (off) return HomeWorlds.OFF;
             Map<String, HomeWorlds.Entry> by = new LinkedHashMap<>();
             by.put("kids", new HomeWorlds.Entry(kidWorlds, null));
             return new HomeWorlds(by, null, lobby);
@@ -76,6 +97,15 @@ class HomeWorldsListenerTest {
 
         @Override public void announce(Player player) {
             announced.add(player.getName());
+        }
+
+        @Override public Collection<? extends Player> online() {
+            return super.online.values().stream().filter(s -> s.online).map(s -> s.player).toList();
+        }
+
+        @Override public void refresh() {
+            refreshes++;
+            for (Fakes.Someone s : super.online.values()) if (Pending.has(s.id)) hiddenAtRefresh.add(s.name);
         }
     }
 
@@ -385,5 +415,291 @@ class HomeWorldsListenerTest {
         server.run();
         assertTrue(kit.teleports.isEmpty());
         assertTrue(kit.kicks.isEmpty());
+    }
+
+    private void changeWorld(Fakes.Someone s, World from) {
+        listener.onWorldChange(new PlayerChangedWorldEvent(s.player, from));
+    }
+
+    @Test
+    void aWorldChangeIntoAForbiddenWorldIsPendingBeforeTheEventIsOver() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        changeWorld(kit, kidland);
+        assertTrue(Pending.has(kit.id), "unlisted and unreachable from the moment they arrive, not a tick later");
+        assertTrue(kit.teleports.isEmpty(), "the move itself waits for the teleport that brought them to finish");
+    }
+
+    @Test
+    void aWorldChangeMoveIsPendingUntilItIsDone() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        kit.teleport = new CompletableFuture<>();
+        changeWorld(kit, kidland);
+        server.run();
+        assertEquals(1, kit.teleports.size());
+        assertTrue(Pending.has(kit.id), "still pending while the move is under way");
+        kit.teleport.complete(true);
+        server.run();
+        assertFalse(Pending.has(kit.id));
+        assertEquals(List.of("home-lobby"), server.told);
+        assertEquals(List.of("Kit"), server.announced);
+        assertTrue(kit.kicks.isEmpty());
+    }
+
+    @Test
+    void aMoveThatReportsSuccessButLandsSomewhereForbiddenDisconnects() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        kit.teleportLandsIn = main;
+        join(kit);
+        server.run();
+        assertEquals(List.of(HomeWorldsListener.SORRY), kit.kicks);
+        assertTrue(Pending.has(kit.id));
+        assertTrue(server.announced.isEmpty());
+    }
+
+    @Test
+    void movingBetweenAllowedWorldsDuringAFirstJoinWaitDoesNotEndTheWaitEarly() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        kit.playedBefore = false;
+        join(kit);
+        assertTrue(Pending.has(kit.id));
+        kit.at = nether;
+        changeWorld(kit, kidland);
+        Runnable delayedCheck = server.queued.pollFirst();
+        server.run();
+        assertTrue(Pending.has(kit.id), "only the delayed check ends it");
+        assertTrue(server.announced.isEmpty());
+        delayedCheck.run();
+        assertFalse(Pending.has(kit.id));
+        assertEquals(List.of("Kit"), server.announced);
+    }
+
+    @Test
+    void aMoveDuringAFirstJoinWaitLeavesThemPendingForTheDelayedCheck() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        kit.playedBefore = false;
+        join(kit);
+        Runnable delayedCheck = server.queued.pollFirst();
+        kit.at = grownups;
+        changeWorld(kit, kidland);
+        server.run();
+        assertEquals("station", kit.teleports.getFirst().getWorld().getName());
+        assertTrue(Pending.has(kit.id));
+        delayedCheck.run();
+        assertFalse(Pending.has(kit.id));
+    }
+
+    @Test
+    void permissionsThatCannotBeReadOnAWorldChangeDisconnect() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        kit.permissionsBroken = true;
+        changeWorld(kit, kidland);
+        server.run();
+        assertEquals(List.of(HomeWorldsListener.SORRY), kit.kicks);
+        assertTrue(kit.teleports.isEmpty());
+        assertTrue(Pending.has(kit.id));
+    }
+
+    private PlayerTeleportEvent teleportEvent(Fakes.Someone s, World to) {
+        return new PlayerTeleportEvent(s.player, new Location(s.at, 0, 64, 0), new Location(to, 5, 64, 5),
+                PlayerTeleportEvent.TeleportCause.PLUGIN);
+    }
+
+    private boolean teleportRefused(Fakes.Someone s, World to) {
+        PlayerTeleportEvent event = teleportEvent(s, to);
+        listener.onTeleport(event);
+        return event.isCancelled();
+    }
+
+    private boolean portalRefused(Fakes.Someone s, World to) {
+        PlayerPortalEvent event = new PlayerPortalEvent(s.player, new Location(s.at, 0, 64, 0), new Location(to, 5, 64, 5));
+        listener.onPortal(event);
+        return event.isCancelled();
+    }
+
+    private boolean vehicleTeleportRefused(Entity vehicle, World to) {
+        EntityTeleportEvent event = new EntityTeleportEvent(vehicle, new Location(kidland, 0, 64, 0), new Location(to, 5, 64, 5));
+        listener.onEntityTeleport(event);
+        return event.isCancelled();
+    }
+
+    private boolean vehiclePortalRefused(Entity vehicle, World to) {
+        EntityPortalEvent event = new EntityPortalEvent(vehicle, new Location(kidland, 0, 64, 0), new Location(to, 5, 64, 5));
+        listener.onEntityPortal(event);
+        return event.isCancelled();
+    }
+
+    @Test
+    void aTeleportIntoAForbiddenWorldIsRefused() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        assertTrue(teleportRefused(kit, grownups));
+        assertTrue(teleportRefused(kit, main));
+        assertFalse(Pending.has(kit.id), "they never left, so nothing about them changes");
+        assertTrue(kit.kicks.isEmpty());
+    }
+
+    @Test
+    void aPortalIntoAForbiddenWorldIsRefused() {
+        assertTrue(portalRefused(server.join("Kit", kidland, KID), grownups));
+    }
+
+    @Test
+    void allowedWorldsAndPossesOwnLobbyMoveAreNotRefused() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        assertFalse(teleportRefused(kit, station), "Posse's own move is to the lobby");
+        assertFalse(teleportRefused(kit, kidland));
+        assertFalse(portalRefused(kit, nether));
+    }
+
+    @Test
+    void someoneTheRulesDoNotCoverMayTeleportAnywhere() {
+        Fakes.Someone ada = server.join("Ada", kidland);
+        assertFalse(teleportRefused(ada, grownups));
+        assertFalse(portalRefused(ada, main));
+    }
+
+    @Test
+    void withHomeWorldsOffNoTeleportIsRefused() {
+        server.off = true;
+        assertFalse(teleportRefused(server.join("Kit", kidland, KID), grownups));
+    }
+
+    @Test
+    void aTeleportThatCannotBeDecidedIsRefused() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        kit.permissionsBroken = true;
+        assertTrue(teleportRefused(kit, kidland), "permissions can't be read");
+        kit.permissionsBroken = false;
+        server.broken = true;
+        assertTrue(teleportRefused(kit, kidland), "the rules can't be read");
+        assertTrue(portalRefused(kit, kidland));
+        assertEquals(1, server.warnings.size(), "said once, since a portal asks over and over");
+        assertFalse(server.warnings.getFirst().contains("Kit"));
+    }
+
+    @Test
+    void aTeleportWithNoWorldToCheckIsRefused() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        PlayerTeleportEvent event = new PlayerTeleportEvent(kit.player, new Location(kidland, 0, 64, 0),
+                new Location(null, 5, 64, 5), PlayerTeleportEvent.TeleportCause.PLUGIN);
+        listener.onTeleport(event);
+        assertTrue(event.isCancelled());
+    }
+
+    @Test
+    void whilePausedOnlyBypassMayTeleport() {
+        server.paused = true;
+        assertTrue(teleportRefused(server.join("Kit", kidland, KID), kidland));
+        assertFalse(teleportRefused(server.join("Ada", kidland, "posse.bypass"), grownups));
+    }
+
+    @Test
+    void aVehicleCarryingSomeoneIntoAForbiddenWorldIsRefused() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        assertTrue(vehicleTeleportRefused(Fakes.vehicle(kit.player), grownups));
+        assertTrue(vehiclePortalRefused(Fakes.vehicle(kit.player), grownups));
+        assertTrue(vehiclePortalRefused(Fakes.vehicle(Fakes.vehicle(kit.player)), grownups), "a rider of a rider");
+    }
+
+    @Test
+    void anAdultCarryingAKidIsRefusedTooWhicheverTeleportItIs() {
+        Fakes.Someone ada = server.join("Ada", kidland);
+        ada.passengers.add(server.join("Kit", kidland, KID).player);
+        assertTrue(teleportRefused(ada, grownups));
+        assertTrue(portalRefused(ada, grownups));
+    }
+
+    @Test
+    void emptyVehiclesAndAllowedRidesAreLeftAlone() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        assertFalse(vehicleTeleportRefused(Fakes.vehicle(), grownups));
+        assertFalse(vehiclePortalRefused(Fakes.vehicle(kit.player), nether));
+        server.broken = true;
+        assertFalse(vehiclePortalRefused(Fakes.vehicle(), grownups), "nobody aboard, nothing to decide");
+    }
+
+    @Test
+    void theTeleportChecksRunLastSoNothingEarlierCanSlipPast() {
+        for (String name : List.of("onTeleport", "onPortal", "onEntityTeleport", "onEntityPortal")) {
+            Method method = Stream.of(HomeWorldsListener.class.getDeclaredMethods())
+                    .filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
+            EventHandler handler = method.getAnnotation(EventHandler.class);
+            assertEquals(EventPriority.HIGHEST, handler.priority(), name);
+            assertTrue(Cancellable.class.isAssignableFrom(method.getParameterTypes()[0]), name);
+        }
+    }
+
+    @Test
+    void aRecheckMovesSomeoneTheRulesNoLongerAllowAndHidesThemFirst() {
+        Fakes.Someone kit = server.join("Kit", nether, KID);
+        kit.teleport = new CompletableFuture<>();
+        server.kidWorlds = Set.of("kidland", "station");
+        listener.recheck();
+        assertTrue(Pending.has(kit.id));
+        assertEquals(List.of("Kit"), server.hiddenAtRefresh, "the player list catches up while they are pending");
+        assertEquals("station", kit.teleports.getFirst().getWorld().getName());
+        kit.teleport.complete(true);
+        server.run();
+        assertFalse(Pending.has(kit.id));
+        assertEquals(List.of("home-lobby"), server.told);
+        assertTrue(kit.kicks.isEmpty());
+    }
+
+    @Test
+    void aRecheckDisconnectsSomeoneWithNowhereToGo() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        server.lobby = "";
+        listener.recheck();
+        assertOnTheWayOut(kit, DISCONNECTED + "no lobby-world is set.");
+        assertKickedThenCleared(kit);
+    }
+
+    @Test
+    void aRecheckLeavesAllowedAndUncoveredPlayersAloneAndLooksAtEveryone() {
+        Fakes.Someone kit = server.join("Kit", kidland, KID);
+        Fakes.Someone ada = server.join("Ada", grownups);
+        Fakes.Someone jo = server.join("Jo", grownups, KID);
+        Fakes.Someone lee = server.join("Lee", main, KID);
+        listener.recheck();
+        server.run();
+        assertTrue(kit.teleports.isEmpty() && ada.teleports.isEmpty());
+        assertFalse(Pending.has(kit.id));
+        assertFalse(Pending.has(ada.id));
+        assertEquals(1, jo.teleports.size());
+        assertEquals(1, lee.teleports.size());
+    }
+
+    @Test
+    void oneUnreadablePlayerDoesNotStopTheRecheck() {
+        Fakes.Someone jo = server.join("Jo", grownups, KID);
+        jo.permissionsBroken = true;
+        Fakes.Someone lee = server.join("Lee", main, KID);
+        listener.recheck();
+        server.run();
+        assertEquals(List.of(HomeWorldsListener.SORRY), jo.kicks);
+        assertEquals(1, lee.teleports.size());
+    }
+
+    @Test
+    void aRecheckDoesNotStartASecondMove() {
+        Fakes.Someone kit = server.join("Kit", grownups, KID);
+        kit.teleport = new CompletableFuture<>();
+        join(kit);
+        listener.recheck();
+        assertEquals(1, kit.teleports.size());
+    }
+
+    @Test
+    void aRecheckDuringAFirstJoinWaitHidesThemAndLeavesTheMoveToTheDelayedCheck() {
+        Fakes.Someone jo = server.join("Jo", grownups, KID);
+        jo.playedBefore = false;
+        join(jo);
+        // As if the rules didn't cover them when they joined, and the reload now does.
+        Pending.end(jo.id);
+        listener.recheck();
+        assertTrue(Pending.has(jo.id));
+        assertTrue(jo.teleports.isEmpty());
+        server.run();
+        assertEquals(1, jo.teleports.size());
+        assertFalse(Pending.has(jo.id));
     }
 }

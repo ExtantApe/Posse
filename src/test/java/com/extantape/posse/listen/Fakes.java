@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 
 import java.lang.reflect.InvocationHandler;
@@ -56,6 +57,14 @@ final class Fakes {
         });
         spawn[0] = new Location(world, 0, 64, 0);
         return world;
+    }
+
+    /** A made-up vehicle: all it answers is who is aboard. */
+    static Entity vehicle(Entity... riders) {
+        return proxy(Entity.class, "vehicle", (self, method, args) -> switch (method.getName()) {
+            case "getPassengers" -> List.of(riders);
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
     }
 
     /** A server with a made-up scheduler: nothing queued runs until the test says so. */
@@ -117,6 +126,9 @@ final class Fakes {
         final List<String> heard = new ArrayList<>();
         final List<Location> teleports = new ArrayList<>();
         CompletableFuture<Boolean> teleport = CompletableFuture.completedFuture(true);
+        /** Where a teleport really lands, if another plugin changes it; null means where it was sent. */
+        World teleportLandsIn;
+        final List<Entity> passengers = new ArrayList<>();
 
         Someone(String name, World at, String... permissions) {
             this.name = name;
@@ -151,8 +163,16 @@ final class Fakes {
                     yield null;
                 }
                 case "teleportAsync" -> {
-                    teleports.add((Location) args[0]);
-                    yield teleport;
+                    Location to = (Location) args[0];
+                    teleports.add(to);
+                    // As on a server, one that goes through has moved them by the time the caller hears of it.
+                    yield teleport.thenApply(ok -> {
+                        if (ok) this.at = teleportLandsIn != null ? teleportLandsIn : to.getWorld();
+                        return ok;
+                    });
+                }
+                case "getPassengers" -> {
+                    yield List.copyOf(passengers);
                 }
                 default -> throw new UnsupportedOperationException(method.getName());
             });

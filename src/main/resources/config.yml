@@ -24,9 +24,9 @@ circle-only-worlds: []
 presence: everyone
 
 # Keeps players in the worlds their circles belong in, for a server where a kids' group must never end up in an
-# adults' world. Off unless this section is here. Players rejoin where they logged out, so this only steps in when
-# that world isn't allowed: on join, on respawn, and after any world change (in case a teleport got past your
-# world plugin). Needs at least one circle.
+# adults' world. Off unless this section is here. A teleport, portal or ride into a world a player may not be in
+# is refused. Anyone found in such a world is moved: on join, on respawn, after a world change that got past the
+# refusal, and after a reload. Needs at least one circle.
 #   - An entry per circle, with the worlds its players may be in. A player in any circle with no entry is never
 #     moved, so a visitor in both a kids' and an adults' circle is left alone.
 #   - no-circle: the worlds players in no circle at all may be in. Pair it with circle-only-worlds for a
