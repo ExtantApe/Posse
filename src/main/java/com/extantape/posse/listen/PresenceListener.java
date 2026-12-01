@@ -143,7 +143,8 @@ public final class PresenceListener implements Listener {
                 boolean see, know;
                 try {
                     see = maySee(viewer, other);
-                    know = Presence.mayKnowOf(see, viewer.getWorld().equals(other.getWorld()));
+                    know = Presence.mayKnowOf(see, viewer.getWorld().equals(other.getWorld()),
+                            Pending.has(viewer.getUniqueId()) || Pending.has(other.getUniqueId()));
                 } catch (RuntimeException e) {
                     see = false;
                     know = false;
@@ -162,6 +163,17 @@ public final class PresenceListener implements Listener {
                 if (see && !listed) viewer.listPlayer(other);
                 else if (!see && listed) viewer.unlistPlayer(other);
             }
+        }
+    }
+
+    /** Hides one player from everyone, and everyone from them, at once. A later {@link #refresh} shows them again. */
+    public void conceal(Player player) {
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            if (other == player) continue;
+            other.hideEntity(plugin, player);
+            hidden.computeIfAbsent(other.getUniqueId(), id -> new HashSet<>()).add(player.getUniqueId());
+            player.hideEntity(plugin, other);
+            hidden.computeIfAbsent(player.getUniqueId(), id -> new HashSet<>()).add(other.getUniqueId());
         }
     }
 

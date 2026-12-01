@@ -116,9 +116,9 @@ public final class PosseCommands {
 
         @Override public Console.Status status() {
             PossePlugin.State state = plugin.state();
-            if (state == null) return new Console.Status(true, List.of(), false, plugin.problems(), homeWorldsStatus(null));
+            if (state == null) return new Console.Status(true, List.of(), false, plugin.problems(), homeWorldsStatus(null, List.of()));
             return new Console.Status(false, state.settings().reach().circles(), !state.settings().filter().isEmpty(), plugin.problems(),
-                    homeWorldsStatus(state.settings().homeWorlds()));
+                    homeWorldsStatus(state.settings().homeWorlds(), state.settings().reach().circles()));
         }
 
         @Override public Console.Reloaded reload() {
@@ -140,22 +140,50 @@ public final class PosseCommands {
     };
 
     /** The home-worlds part of status, for the --json answer. */
-    static Map<String, Object> homeWorldsStatus(HomeWorlds home) {
+    static Map<String, Object> homeWorldsStatus(HomeWorlds home, List<String> known) {
         Map<String, Object> m = new java.util.LinkedHashMap<>();
         boolean on = home != null && home.enabled();
         m.put("enabled", on);
-        m.put("circles", on ? List.copyOf(home.byCircle().keySet()) : List.of());
+        m.put("circles", on ? known.stream().filter(home.byCircle()::containsKey).toList() : List.of());
+        Map<String, Object> settings = new java.util.LinkedHashMap<>();
+        if (on) known.forEach(circle -> settings.put(circle, setting(home, circle)));
+        m.put("settings", settings);
         m.put("noCircle", on && home.noCircle() != null);
+        m.put("lobby", on ? home.lobby() : "");
         return m;
     }
 
     /** The home-worlds part of status, in a sentence. */
-    static String homeWorldsSummary(HomeWorlds home) {
+    static String homeWorldsSummary(HomeWorlds home, List<String> known) {
         if (home == null || !home.enabled()) return "off";
         List<String> parts = new ArrayList<>();
-        home.byCircle().forEach((circle, e) -> parts.add(circle + " stays in " + e.worlds().size() + (e.worlds().size() == 1 ? " world" : " worlds") + ", else " + e.fallback()));
-        if (home.noCircle() != null) parts.add("no circle waits in " + home.noCircle().fallback());
+        for (String circle : known) {
+            parts.add(switch (setting(home, circle)) {
+                case "unlimited" -> circle + " has no limits";
+                case "limited" -> circle + " may be in " + worlds(home.byCircle().get(circle).worlds().size());
+                case "unusable" -> circle + " has an entry that can't be used and adds no worlds";
+                default -> circle + " has no entry and adds no worlds";
+            });
+        }
+        if (home.noCircle() != null) parts.add("no circle may be in " + worlds(home.noCircleWorlds().size()));
+        else parts.add(home.lobby().isEmpty()
+                ? "no no-circle entry, so players in no circle are disconnected"
+                : "no no-circle entry, so players in no circle may only be in the lobby");
+        parts.add(home.lobby().isEmpty()
+                ? "no lobby, so anyone outside those worlds is disconnected"
+                : "anyone outside those worlds goes to the lobby " + home.lobby() + " if their group may be there, and is disconnected if not");
         return String.join("; ", parts);
+    }
+
+    /** One circle's home-worlds setting: limited, unlimited, unusable or none. */
+    private static String setting(HomeWorlds home, String circle) {
+        HomeWorlds.Entry e = home.byCircle().get(circle);
+        if (e != null) return e.unlimited() ? "unlimited" : "limited";
+        return home.broken().contains(circle) ? "unusable" : "none";
+    }
+
+    private static String worlds(int count) {
+        return count + (count == 1 ? " world" : " worlds");
     }
 
     /** Tells the player their circles and who online can hear them. Also the answer to /list while presence is limited. */
@@ -212,7 +240,7 @@ public final class PosseCommands {
             plugin.tell(sender, "admin-status", Map.of(
                     "circles", reach.circles().isEmpty() ? "none (vanilla chat)" : String.join(", ", reach.circles()),
                     "filter", state.settings().filter().isEmpty() ? "off" : "on"));
-            plugin.tell(sender, "admin-home-worlds", Map.of("summary", homeWorldsSummary(state.settings().homeWorlds())));
+            plugin.tell(sender, "admin-home-worlds", Map.of("summary", homeWorldsSummary(state.settings().homeWorlds(), state.settings().reach().circles())));
         }
         for (String problem : plugin.problems()) plugin.tell(sender, "admin-problem", Map.of("problem", problem));
         return Command.SINGLE_SUCCESS;

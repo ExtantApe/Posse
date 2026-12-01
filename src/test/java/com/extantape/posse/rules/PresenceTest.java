@@ -68,9 +68,17 @@ class PresenceTest {
     @Test
     void aPlayerOutOfSightIsKeptFromTheGameUnlessTheyStandInTheSameWorld() {
         // K832: a game offers every player it knows on Tab, so only someone the viewer may see, or can see walk by, is known.
-        assertTrue(Presence.mayKnowOf(true, false));
-        assertTrue(Presence.mayKnowOf(true, true));
-        assertTrue(Presence.mayKnowOf(false, true));
-        assertFalse(Presence.mayKnowOf(false, false));
+        assertTrue(Presence.mayKnowOf(true, false, false));
+        assertTrue(Presence.mayKnowOf(true, true, false));
+        assertTrue(Presence.mayKnowOf(false, true, false));
+        assertFalse(Presence.mayKnowOf(false, false, false));
+    }
+
+    @Test
+    void aPendingPlayerIsNotSeenEvenStandingInTheSameWorld() {
+        // Body and nametag too, whichever side is waiting for their move.
+        assertFalse(Presence.mayKnowOf(false, true, true));
+        assertFalse(Presence.mayKnowOf(false, false, true));
+        assertFalse(Presence.mayKnowOf(true, true, true));
     }
 }

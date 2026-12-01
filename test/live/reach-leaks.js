@@ -4,7 +4,7 @@
 // Run it with POSSE_SUITE=reach-leaks.js test/live/run.sh <version>. All names are made up.
 //
 // Each part checks a pair that must be refused, a pair that is allowed, a player with posse.bypass, and Posse unable
-// to decide (the rules paused by a config it can't read). A control with no circles shows the test can see a line
+// to decide (the rules paused by a config it can't read, where only posse.bypass can join). A control with no circles shows the test can see a line
 // when one is sent. On Posse 0.11.1 the refused checks fail: that is the bug this test was written for.
 const mc = require('minecraft-protocol');
 const { sleep, check, section, summary, Server, Bot } = require('./lib.js');
@@ -13,12 +13,14 @@ const [dir, jar, port] = process.argv.slice(2);
 const CONFIG = `circles: [kids, adults]
 circle-only-worlds: [station]
 presence: reach
+lobby-world: kidland
 home-worlds:
   kids:
     worlds: [kidland]
-    fallback: kidland
+  adults:
+    unlimited: true
   no-circle:
-    fallback: station
+    worlds: [station]
 `;
 // K = kids' circle, A = adults', V = both, M = an adult moderator with posse.bypass, X = no circle, waiting in the station.
 const PEOPLE = {
@@ -253,10 +255,21 @@ const TAB = ['/msg ', '/tell ', '/w ', '/minecraft:msg ', '/minecraft:tell ', '/
   await s.stop();
   s.writeConfig('config.yml', 'circles: [kids\nnope: : :');
   await s.start();
-  check('the console explains the pause', /chat and private messages are paused until it's fixed/.test(s.log));
+  check('the console explains the pause', /chat, private messages and joining are paused until it's fixed/.test(s.log));
   // The made-up worlds are loaded by the helper, so load them again before anyone rejoins where they left.
   for (const w of ['kidland', 'grownups', 'station']) await s.run(`mt world ${w}`, new RegExp(`HRT world (${w}|FAILED)`), 60000);
+  // Only posse.bypass can join while paused.
+  const kid = new Bot('K1', +port); kid.spawned.catch(() => {});
+  const until = Date.now() + 10000;
+  while (Date.now() < until && !kid.ended) await sleep(200);
+  check('paused: a player without posse.bypass is refused', !!kid.ended && /safety rules didn't load, so joining is paused/.test(kid.kicked || ''), kid.kicked || kid.ended);
+  // The checks below need players without the bypass online while paused. They join holding it, then it's taken away.
+  const lent = NAMES.filter((n) => !PEOPLE[n].bypass);
+  for (const n of lent) await s.run(`lp user ${n} permission set posse.bypass true`, null);
+  await sleep(1500);
   for (const n of NAMES) await join(n);
+  for (const n of lent) await s.run(`lp user ${n} permission unset posse.bypass`, null);
+  await sleep(4000);
   check('everyone is back in their own world', (await where('K2')) === 'kidland' && (await where('A2')) === 'grownups', `${await where('K2')} ${await where('A2')}`);
   await sleep(3000);
   const forAdult = [], forMod = [];
