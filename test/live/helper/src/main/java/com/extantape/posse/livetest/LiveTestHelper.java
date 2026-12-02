@@ -39,6 +39,8 @@ import java.util.Locale;
  *   mt where <player>        prints "HRT where <player> <world>"
  *   mt tps                   prints "HRT tps <1m> mspt <avg>"
  *   mt worlds                prints "HRT worlds <name,name,...>"
+ *   mt disable <plugin>      disables that plugin while the server runs, as an admin tool or a plugin error might;
+ *                            prints "HRT disable <plugin> start", then "HRT disable <plugin> <now disabled>"
  *   mt unload <world>        unloads an empty world, as a failed or removed world would be; prints "HRT unload <world> <ok>"
  *   mt give <player> <item>  puts one item in the player's main hand
  *   mt book <player> <author> <title>  puts a signed book in the player's first slot (D291)
@@ -313,6 +315,14 @@ public final class LiveTestHelper extends JavaPlugin implements Listener {
                     String name = StringArgumentType.getString(ctx, "name");
                     World world = Bukkit.getWorld(name);
                     getLogger().info("HRT unload " + name + " " + (world != null && Bukkit.unloadWorld(world, true)));
+                    return 1;
+                })))
+                .then(Commands.literal("disable").then(Commands.argument("plugin", StringArgumentType.word()).executes(ctx -> {
+                    String name = StringArgumentType.getString(ctx, "plugin");
+                    org.bukkit.plugin.Plugin target = Bukkit.getPluginManager().getPlugin(name);
+                    getLogger().info("HRT disable " + name + " start");
+                    if (target != null) Bukkit.getPluginManager().disablePlugin(target);
+                    getLogger().info("HRT disable " + name + " " + (target != null && !target.isEnabled()));
                     return 1;
                 })))
                 .then(Commands.literal("worlds").executes(ctx -> {

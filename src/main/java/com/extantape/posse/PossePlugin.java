@@ -179,6 +179,9 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
 
     @Override
     public void onDisable() {
+        // D401: no playing without the rules. Paper's shutdown only asks the main loop to stop, so it is safe here.
+        DisableGuard.onDisable(() -> getServer().isStopping(), () -> getServer().shutdown(), this::disconnectEveryone,
+                getLogger()::severe);
         getServer().getServicesManager().unregisterAll(this);
         if (presence != null) presence.showAll();
         else {
@@ -188,6 +191,19 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
         }
         partners.clear();
         com.extantape.posse.rules.Pending.clear();
+    }
+
+    // Kicks only work on the main thread. Off it, the server's own stop disconnects everyone a little later.
+    private void disconnectEveryone() {
+        if (!Bukkit.isPrimaryThread()) return;
+        net.kyori.adventure.text.Component reason = net.kyori.adventure.text.Component.text(DisableGuard.DISCONNECTED);
+        for (Player player : List.copyOf(Bukkit.getOnlinePlayers())) {
+            try {
+                player.kick(reason, org.bukkit.event.player.PlayerKickEvent.Cause.PLUGIN);
+            } catch (Throwable ignored) {
+                // One player's kick failing mustn't keep the others on.
+            }
+        }
     }
 
     public com.extantape.posse.listen.PresenceListener presence() {
