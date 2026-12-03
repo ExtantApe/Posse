@@ -14,7 +14,7 @@ One new promise, which fails closed. The 280 unit tests pass.
 | It's false while paused, even with circles, and when disabled | `whilePausedTheAnswerIsNoEvenWithCircles`, `whenDisabledTheAnswerIsNo`; BlueMapMini's live paused-Posse section |
 | A missing rule set or an error while asking is a no | `noRulesOrAFailureWhileAskingIsANo` |
 
-Gaps skipped: no Posse bot test calls the method directly, because BlueMapMini's live test calls it through the real services manager on all three versions. Posse's own `suite.js` is being rerun on all three versions; the other Posse suites aren't, since chat, presence and home worlds didn't change.
+Gaps skipped: no Posse bot test calls the method directly, because BlueMapMini's live test calls it through the real services manager on all three versions. Posse's own `suite.js` passed on 26.1.2 and 26.2 (87/87, sign, anvil and graves skipped); its 26.3 run was stopped for disk space and is still to do; the other Posse suites aren't, since chat, presence and home worlds didn't change.
 
 ## 2026-11-30: home worlds and a paused start fail closed (0.11.3)
 
