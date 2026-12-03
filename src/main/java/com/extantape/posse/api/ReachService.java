@@ -39,4 +39,13 @@ public interface ReachService {
      * thread. Added in 0.11.3.
      */
     boolean inSharedCircle(Player viewer, Player to);
+
+    /**
+     * Whether circles are set up and Posse is applying them: true only when Posse is running with working rules and at
+     * least one circle. False with no circles, while Posse is paused or disabled, and if it can't work it out. A plugin
+     * that shows players to each other, such as a minimap, should show nobody when this is false, because
+     * {@link #inSharedCircle} answers true for everyone when there are no circles. Safe from any thread. Added in
+     * 0.12.0.
+     */
+    boolean circlesSetUp();
 }
