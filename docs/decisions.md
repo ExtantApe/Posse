@@ -16,6 +16,12 @@ Owner decisions for HouseRules, newest first.
 | 2026-11-07 | Every list is in config, including circles, circle-only worlds, world groups, the dimension suffixes, message and reply commands, blocked commands and every message. With no circles, chat is vanilla. | Generic and publishable, with no server's names in the code. |
 - **BlueMinimap (2026-11-08, owner rename of BlueMapHUD):** 0.2.0 listens for `com.extantape.blueminimap.api.CoordinateShareEvent` when BlueMinimap is installed, and still for the old `com.extantape.bluemaphud.api` event when only BlueMapHUD 0.1.x is, for one release. Released together with BlueMinimap 0.2.0, which turns sharing off when HouseRules is older than 0.2, so no order of upgrades lets a share skip the circles.
 
+## 2026-12-02: other plugins can ask whether circles are set up (0.12.0, K998)
+
+- **No circles means nothing shown by other plugins** (owner, 2026-12-02, relayed by the Head of Games: "No circles means no dots", and "Make sure no one can see anything they don't have access to"). Posse's chat rule doesn't change: with no circles, chat is vanilla, as before. Other plugins need a way to tell that apart from a server where circles are in use, so `ReachService` gains `circlesSetUp()`.
+- **It fails closed.** True only when Posse is enabled, not paused, has working rules and lists at least one circle. Every other case, including an error while asking, is false, so a caller that hides things on a no hides them whenever Posse can't say.
+- **`inSharedCircle` keeps its answer** of true with no circles set up. Callers that want no circles to mean nobody ask `circlesSetUp()` first. Changing `inSharedCircle` would have broken any caller relying on the documented answer.
+
 ## 2026-11-30: Home worlds and a paused start fail closed (0.11.3)
 
 From the Trust and Safety design for these gaps, its safety review, and the owner's lobby rule. This replaces what the D290 entry of 2026-11-25 says about fallback worlds, including its last sentence about a missing one.

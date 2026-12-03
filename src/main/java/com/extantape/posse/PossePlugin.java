@@ -396,6 +396,14 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
     }
 
     @Override
+    public boolean circlesSetUp() {
+        return CirclesSetUp.answer(isEnabled(), paused(), () -> {
+            State s = state;
+            return s == null ? null : s.settings().reach();
+        });
+    }
+
+    @Override
     public boolean mayKnow(Player viewer, UUID owner, String world) {
         State s = state;
         if (s == null || viewer == null || owner == null) return false;

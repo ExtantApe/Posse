@@ -3,6 +3,19 @@
 Kept by this repo's owning session (Minecraft: Plugins Lead), per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
 
+## 2026-12-02: circlesSetUp for other plugins (0.12.0, K998)
+
+One new promise, which fails closed. The 280 unit tests pass.
+
+| Fail-closed promise | Covered by |
+| --- | --- |
+| `circlesSetUp()` is true only with Posse running and at least one circle | `CirclesSetUpTest.withCirclesAndPosseRunningTheAnswerIsYes` |
+| It's false with no circles | `CirclesSetUpTest.withNoCirclesTheAnswerIsNo`; BlueMapMini's live `posse` test, which reloads Posse with `circles: []` and sees no dots and refused shares |
+| It's false while paused, even with circles, and when disabled | `whilePausedTheAnswerIsNoEvenWithCircles`, `whenDisabledTheAnswerIsNo`; BlueMapMini's live paused-Posse section |
+| A missing rule set or an error while asking is a no | `noRulesOrAFailureWhileAskingIsANo` |
+
+Gaps skipped: no Posse bot test calls the method directly, because BlueMapMini's live test calls it through the real services manager on all three versions. Posse's own `suite.js` is being rerun on all three versions; the other Posse suites aren't, since chat, presence and home worlds didn't change.
+
 ## 2026-11-30: home worlds and a paused start fail closed (0.11.3)
 
 All rows are fail-closed checks. The 268 unit tests pass. The bot suites ran on 26.1.2, 26.2 and 26.3. All pass on 26.1.2 and 26.2. On 26.3 build 272 no leave line is logged, with this version or the released 0.11.2, so one `suite.js` check and three `presence-messages.js` checks fail there, and checks that expect no leave line prove nothing on that build.

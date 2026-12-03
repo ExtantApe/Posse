@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0
+
+- **Other plugins can ask whether circles are set up** (K998). `ReachService` has a new method, `circlesSetUp()`. It's true only when Posse is running with working rules and at least one circle. It's false with no circles, while Posse is paused or disabled, and if anything goes wrong while asking. BlueMapMini 0.6.0 uses it so that a server with Posse and no circles shows nobody on the map and lets nobody share coordinates (owner, 2026-12-02: "No circles means no dots"). Chat doesn't change: with no circles, everyone still hears everyone. Safe from any thread.
+- Tested: five new unit tests (circles, no circles, paused, disabled, and a failure while asking), and the full unit suite (280) passes. BlueMapMini's live `posse` bot test, which calls the method through the real services manager, passed with this jar on throwaway Paper 26.1.2; 26.2 and 26.3 are in progress, as is Posse's own `suite.js` on all three.
+
 ## 0.11.4
 
 - **Disabling Posse while the server runs now shuts the server down** (D401). A disabled plugin's listeners stop working, so home worlds, circles, chat limits and the join pause would all lift with players still online. Now, unless the server is already stopping, Posse logs "Posse was disabled while the server was running, so its safety rules no longer apply. Shutting the server down. Start it again to bring the rules back." and asks Paper to shut down, which saves the worlds as a normal stop does. It also disconnects everyone at once with "The server is stopping for a moment. Please come back later.", while its own listeners are still in place, because Paper's stop disables every other plugin before it disconnects anyone and chat runs on its own thread. This includes `/reload`, which disables every plugin first. A normal stop is left alone, and if the server can't say whether it's stopping, it's treated as running. If the shutdown itself fails, the log says so and asks for a manual stop. It can't help if the jar is removed, the plugin never loads, the process is killed, or another plugin unregisters Posse's listeners without disabling it.
