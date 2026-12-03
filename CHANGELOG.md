@@ -3,7 +3,7 @@
 ## 0.12.0
 
 - **Other plugins can ask whether circles are set up** (K998). `ReachService` has a new method, `circlesSetUp()`. It's true only when Posse is running with working rules and at least one circle. It's false with no circles, while Posse is paused or disabled, and if anything goes wrong while asking. BlueMapMini 0.6.0 uses it so that a server with Posse and no circles shows nobody on the map and lets nobody share coordinates (owner, 2026-12-02: "No circles means no dots"). Chat doesn't change: with no circles, everyone still hears everyone. Safe from any thread.
-- Tested: five new unit tests (circles, no circles, paused, disabled, and a failure while asking), and the full unit suite (280) passes. BlueMapMini's live `posse` bot test, which calls the method through the real services manager, passed with this jar on throwaway Paper 26.1.2, 26.2 and 26.3. Posse's own `suite.js` passed on 26.1.2 and 26.2 (87 checks, with the sign, anvil and graves checks skipped). Its 26.3 run was stopped partway for disk space and hasn't been rerun.
+- Tested: five new unit tests (circles, no circles, paused, disabled, and a failure while asking), and the full unit suite (280) passes. BlueMapMini's live `posse` bot test, which calls the method through the real services manager, passed with this jar on throwaway Paper 26.1.2, 26.2 and 26.3. Posse's own `suite.js` passed on 26.1.2, 26.2 and 26.3 (87 checks, with the sign, anvil and graves checks skipped).
 
 ## 0.11.4
 
