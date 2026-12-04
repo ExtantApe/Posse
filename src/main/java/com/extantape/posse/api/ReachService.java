@@ -48,4 +48,15 @@ public interface ReachService {
      * 0.12.0.
      */
     boolean circlesSetUp();
+
+    /**
+     * Whether a viewer who isn't in game, such as someone on the web map, may see {@code world}: whether home worlds
+     * would let them be there (K907, owner 2026-12-03). Unlimited circles and home worlds that are off mean yes.
+     * Otherwise only a world their circles list counts, or a no-circle world when their circles list none.
+     * {@code viewerHas} answers the viewer's permissions and should answer false for anything it can't check. False
+     * while Posse is paused or disabled, for a missing world or permission check, and if Posse can't work it out. It
+     * doesn't check the world's own access permission, such as Multiverse's: callers check that too. Safe from any
+     * thread. Added in 0.13.0.
+     */
+    boolean mayBeIn(java.util.function.Predicate<String> viewerHas, String world);
 }

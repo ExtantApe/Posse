@@ -220,6 +220,26 @@ public final class HomeWorlds {
         return move(first.message(), allowed, exists, Kind.LOBBY);
     }
 
+    /**
+     * Whether someone with these permissions may be in {@code world} under these rules, for a viewer who isn't standing
+     * anywhere, such as someone on the web map (K907, owner 2026-12-03). It's the answer {@link #decide} gives a player
+     * standing there: yes when home worlds or circles are off, yes for anyone in an unlimited circle, and otherwise
+     * only for a world one of their circles lists, or a no-circle world when their circles list none. The lobby counts
+     * only where their group's list names it. Whether the world is loaded doesn't matter here. Fails closed: no world,
+     * no permission check or an error is a no.
+     *
+     * @param has the viewer's permissions; it should answer false for anything it can't check
+     */
+    public boolean mayBeIn(Reach reach, Predicate<String> has, String world) {
+        if (has == null || world == null || world.isEmpty()) return false;
+        try {
+            Subject viewer = Subject.of(new java.util.UUID(0, 0), "", world, has);
+            return decide(reach, viewer, world, w -> true) == null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** The lobby, if one is named, the player may be there and it's loaded. Else nowhere. */
     private Move move(String message, Set<String> allowed, Predicate<String> exists, Kind kind) {
         if (lobby.isEmpty()) return Move.nowhere("no lobby-world is set");
