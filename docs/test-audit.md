@@ -13,7 +13,7 @@ One new promise, which fails closed. The 290 unit tests pass.
 | Home worlds off or no circles is yes; `posse.bypass` alone doesn't lift a limit | `rules.MayBeInTest.homeWorldsOffOrNoCirclesMeansNoLimitFromPosse`, `bypassDoesNotLiftHomeWorlds` |
 | Paused or disabled is no, and so are missing rules, a missing world or permissions, and an error | `MayBeInTest` (plugin answer, three tests), `rules.MayBeInTest.aMissingWorldOrPermissionCheckOrAFailureIsANo`; BlueMapAuth's bot test with Posse paused on a broken config |
 
-Gaps skipped: no Posse bot test calls the method directly, because BlueMapAuth's bot test calls it through the real plugin. Posse's other suites weren't rerun, since chat, presence and home worlds didn't change.
+Gaps skipped: no Posse bot test calls the method directly, because BlueMapAuth's bot test calls it through the real plugin (passed on 26.3; 26.2 and 26.1.2 still to run). Posse's own suites weren't rerun, since chat, presence and home worlds didn't change.
  for other plugins (0.12.0, K998)
 
 One new promise, which fails closed. The 280 unit tests pass.

@@ -3,8 +3,8 @@
 ## 0.13.0
 
 - **Other plugins can ask whether a viewer may be in a world** (K907). `ReachService` has a new method, `mayBeIn(viewerHas, world)`. It follows home worlds as the join, teleport and respawn checks do: yes for a world in any of the viewer's circles' lists, yes for anyone in an unlimited circle, and the `no-circle` list (or only the lobby) for a viewer whose circles add nothing. With home worlds off or no circles, it's yes, as in game. `posse.bypass` doesn't lift it. It's no while Posse is paused or disabled, for a missing or empty world, and if anything goes wrong while asking. It takes the viewer's permissions as a check, so it works for someone who isn't online, and it's safe from any thread. It doesn't check Multiverse access; the caller does that. BlueMapAuth 0.4.0 uses it so a web map shows a world only to someone whose home worlds include it.
-- Tested: ten new unit tests (a kid's listed worlds, unlimited, no circle, a circle with no entry, no `no-circle` entry, home worlds off, no circles, bypass, paused, disabled, missing rules, and odd input), and the full unit suite (290) passes. BlueMapAuth's bot test, which calls the method through the real plugin on a throwaway server, passed with this jar (see BlueMapAuth's changelog for the versions).
-- **Not tested:** Posse's own bot suites weren't rerun beyond `suite.js` (see the test audit), since chat, presence and home worlds didn't change. No real game client has seen this version.
+- Tested: ten new unit tests (a kid's listed worlds, unlimited, no circle, a circle with no entry, no `no-circle` entry, home worlds off, no circles, bypass, paused, disabled, missing rules, and odd input), and the full unit suite (290) passes. BlueMapAuth 0.4.0's bot test, which calls the method through the real plugin, passed with this jar on a throwaway Paper 26.3 server.
+- **Not tested:** Posse's own bot suites weren't rerun for this version, and BlueMapAuth's bot test hasn't run with it on 26.2 or 26.1.2 yet (another helper held the shared test server). Chat, presence and home worlds didn't change. No real game client has seen this version.
 
 ## 0.12.0
 
