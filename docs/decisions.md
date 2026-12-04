@@ -16,6 +16,14 @@ Owner decisions for HouseRules, newest first.
 | 2026-11-07 | Every list is in config, including circles, circle-only worlds, world groups, the dimension suffixes, message and reply commands, blocked commands and every message. With no circles, chat is vanilla. | Generic and publishable, with no server's names in the code. |
 - **BlueMinimap (2026-11-08, owner rename of BlueMapHUD):** 0.2.0 listens for `com.extantape.blueminimap.api.CoordinateShareEvent` when BlueMinimap is installed, and still for the old `com.extantape.bluemaphud.api` event when only BlueMapHUD 0.1.x is, for one release. Released together with BlueMinimap 0.2.0, which turns sharing off when HouseRules is older than 0.2, so no order of upgrades lets a share skip the circles.
 
+## 2026-12-04: other plugins can ask whether a viewer may be in a world (0.13.0, K907)
+
+- **A world's web map follows home worlds** (owner, 2026-12-03, answering the K907 memo: a world's map needs both Multiverse world access and Posse home worlds). BlueMapAuth can't read home worlds itself, so `ReachService` gains `mayBeIn(viewerHas, world)`. Owner decision D464 (2026-12-04) puts the web map on before the Sunday reset, behind circles.
+- **One rule, the one players already live by.** `mayBeIn` runs the same decision as the join and teleport checks, for a made-up viewer with the given permissions standing in the world. So an unlimited circle is yes, a kid's circle is yes only for its listed worlds, and a viewer whose circles add nothing gets the `no-circle` list or only the lobby.
+- **Home worlds off, or no circles, is yes.** That matches the game, where such a server doesn't keep anyone out of a world. World access still decides. The Head of Games should confirm this is wanted for the map.
+- **`posse.bypass` doesn't lift it,** because a bypass is for moderating chat, and home worlds never let it open a children's world on its own.
+- **It fails closed.** Paused, disabled, no rules, a missing world, missing permissions, or any error is a no.
+
 ## 2026-12-02: other plugins can ask whether circles are set up (0.12.0, K998)
 
 - **No circles means nothing shown by other plugins** (owner, 2026-12-02, relayed by the Head of Games: "No circles means no dots", and "Make sure no one can see anything they don't have access to"). Posse's chat rule doesn't change: with no circles, chat is vanilla, as before. Other plugins need a way to tell that apart from a server where circles are in use, so `ReachService` gains `circlesSetUp()`.

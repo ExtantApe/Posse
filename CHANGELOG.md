@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- **Other plugins can ask whether a viewer may be in a world** (K907). `ReachService` has a new method, `mayBeIn(viewerHas, world)`. It follows home worlds as the join, teleport and respawn checks do: yes for a world in any of the viewer's circles' lists, yes for anyone in an unlimited circle, and the `no-circle` list (or only the lobby) for a viewer whose circles add nothing. With home worlds off or no circles, it's yes, as in game. `posse.bypass` doesn't lift it. It's no while Posse is paused or disabled, for a missing or empty world, and if anything goes wrong while asking. It takes the viewer's permissions as a check, so it works for someone who isn't online, and it's safe from any thread. It doesn't check Multiverse access; the caller does that. BlueMapAuth 0.4.0 uses it so a web map shows a world only to someone whose home worlds include it.
+- Tested: ten new unit tests (a kid's listed worlds, unlimited, no circle, a circle with no entry, no `no-circle` entry, home worlds off, no circles, bypass, paused, disabled, missing rules, and odd input), and the full unit suite (290) passes. BlueMapAuth 0.4.0's bot test, which calls the method through the real plugin, passed with this jar on throwaway Paper 26.3, 26.2 and 26.1.2 servers (41 of 41 each, 2026-12-04), and Posse's own `suite.js` passed on 26.3 (87 of 87; sign, anvil and graves skipped).
+- **Not tested:** Posse's `suite.js` on 26.2 and 26.1.2, and its other bot suites, weren't rerun for this version; chat, presence and home worlds didn't change. No real game client has seen this version.
+
 ## 0.12.0
 
 - **Other plugins can ask whether circles are set up** (K998). `ReachService` has a new method, `circlesSetUp()`. It's true only when Posse is running with working rules and at least one circle. It's false with no circles, while Posse is paused or disabled, and if anything goes wrong while asking. BlueMapMini 0.6.0 uses it so that a server with Posse and no circles shows nobody on the map and lets nobody share coordinates (owner, 2026-12-02: "No circles means no dots"). Chat doesn't change: with no circles, everyone still hears everyone. Safe from any thread.

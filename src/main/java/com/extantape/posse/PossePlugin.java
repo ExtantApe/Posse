@@ -404,6 +404,14 @@ public final class PossePlugin extends JavaPlugin implements ReachService {
     }
 
     @Override
+    public boolean mayBeIn(java.util.function.Predicate<String> viewerHas, String world) {
+        return MayBeIn.answer(isEnabled(), paused(), () -> {
+            State s = state;
+            return s == null ? null : new MayBeIn.Rules(s.settings().reach(), s.settings().homeWorlds());
+        }, viewerHas, world);
+    }
+
+    @Override
     public boolean mayKnow(Player viewer, UUID owner, String world) {
         State s = state;
         if (s == null || viewer == null || owner == null) return false;

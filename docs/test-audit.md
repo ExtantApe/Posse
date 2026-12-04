@@ -3,6 +3,18 @@
 Kept by this repo's owning session (Minecraft: Plugins Lead), per `~/Code/CLAUDE.md`, "Test self-audits". Newest first.
 
 
+## 2026-12-04: mayBeIn for other plugins (0.13.0, K907)
+
+One new promise, which fails closed. The 290 unit tests pass.
+
+| Fail-closed promise | Covered by |
+| --- | --- |
+| `mayBeIn` follows home worlds: a kid's listed worlds only, unlimited is yes, no circle uses `no-circle`, a circle with no entry counts as no circle, no `no-circle` entry means the lobby only | `rules.MayBeInTest` (four tests); BlueMapAuth's bot test, where a kid with the End's permission gets no End map |
+| Home worlds off or no circles is yes; `posse.bypass` alone doesn't lift a limit | `rules.MayBeInTest.homeWorldsOffOrNoCirclesMeansNoLimitFromPosse`, `bypassDoesNotLiftHomeWorlds` |
+| Paused or disabled is no, and so are missing rules, a missing world or permissions, and an error | `MayBeInTest` (plugin answer, three tests), `rules.MayBeInTest.aMissingWorldOrPermissionCheckOrAFailureIsANo`; BlueMapAuth's bot test with Posse paused on a broken config |
+
+Gaps skipped: no Posse bot test calls the method directly, because BlueMapAuth's bot test calls it through the real plugin (passed on 26.3, 26.2 and 26.1.2). Posse's `suite.js` passed on 26.3 (87/87); the other suites weren't rerun, since chat, presence and home worlds didn't change.
+
 ## 2026-12-02: circlesSetUp for other plugins (0.12.0, K998)
 
 One new promise, which fails closed. The 280 unit tests pass.
