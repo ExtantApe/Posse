@@ -83,6 +83,27 @@ It is off unless the `home-worlds` section is there with something in it, and it
 
 Every message players read is in `config.yml`, in [MiniMessage](https://docs.advntr.dev/minimessage/format.html). The defaults are short and kind, say what to do instead, and never rely on colour alone.
 
+## Works with
+
+**Requires**
+
+Requires nothing else.
+
+**Works with**
+
+None of these are needed for Posse to work.
+
+- **BlueMapAuth**: the web map follows circles.
+- **BlueMapMini**: lets it filter `/hud share` like chat.
+- **LanternGraves**: who sees whose grave.
+- **MobbitMoshpit**: who may challenge whom follows the chat rules.
+- **OneVoid**: circle permissions decide who may visit or team up.
+- **Waycave**: who sees whom in the cave follows its groups.
+
+**Required by**
+
+Nothing requires it.
+
 ## Install
 
 1. Put `Posse-<version>.jar` in `plugins/` and start the server.
