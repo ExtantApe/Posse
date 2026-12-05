@@ -91,9 +91,14 @@ Requires nothing else.
 
 **Works with**
 
-None of these are needed for Mayor to work.
+None of these are needed for Posse to work.
 
+- **BlueMapAuth**: the web map follows circles.
 - **BlueMapMini**: lets it filter `/hud share` like chat.
+- **LanternGraves**: who sees whose grave.
+- **MobbitMoshpit**: who may challenge whom follows the chat rules.
+- **OneVoid**: circle permissions decide who may visit or team up.
+- **Waycave**: who sees whom in the cave follows its groups.
 
 **Required by**
 
