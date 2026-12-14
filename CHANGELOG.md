@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- README spelling: colour is now color in the status note and the Messages section (K828). Prose only; no config key, command or message changed. Tested: the README and leak checks. No build or bot run, since no code changed.
+
 ## 0.13.0
 
 - **Other plugins can ask whether a viewer may be in a world** (K907). `ReachService` has a new method, `mayBeIn(viewerHas, world)`. It follows home worlds as the join, teleport and respawn checks do: yes for a world in any of the viewer's circles' lists, yes for anyone in an unlimited circle, and the `no-circle` list (or only the lobby) for a viewer whose circles add nothing. With home worlds off or no circles, it's yes, as in game. `posse.bypass` doesn't lift it. It's no while Posse is paused or disabled, for a missing or empty world, and if anything goes wrong while asking. It takes the viewer's permissions as a check, so it works for someone who isn't online, and it's safe from any thread. It doesn't check Multiverse access; the caller does that. BlueMapAuth 0.4.0 uses it so a web map shows a world only to someone whose home worlds include it.
