@@ -59,6 +59,7 @@ tasks.shadowJar {
     archiveBaseName.set("Posse")
     archiveClassifier.set("")
     from("LICENSE")
+    from("NOTICE")
     relocate("com.extantape.signalbox", "com.extantape.posse.libs.signalbox")
 }
 tasks.jar { enabled = false }
