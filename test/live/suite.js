@@ -163,7 +163,7 @@ async function replies() {
   bots.R1.say('/msg N1 start'); await sleep(800);
   let m = bots.N1.mark(); bots.N1.say('/r still here');
   await sleep(1200);
-  check('/r to someone still in reach passes', !bots.N1.heard(/Not sent: R1 can't hear you now/, m), bots.N1.lines(m));
+  check('/r to someone still in reach passes', !bots.N1.heard(/Not sent:|reply wasn't sent/, m), bots.N1.lines(m));
   await s.run('mt tp R1 meadow', /HRT tp R1 meadow true/); await sleep(800);
   m = bots.N1.mark(); bots.N1.say('/reply are you there');
   check('/reply after the other player moves out of reach is blocked and explained', await bots.N1.waitFor("Not sent: R1 can't hear you now", 3000, m), bots.N1.lines(m));
