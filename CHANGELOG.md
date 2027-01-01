@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shorter player messages, and the ones changed all fit on one chat line (about 310 px at most, with a 16-letter name). Fourteen messages changed; the moderator lines, quips and `filtered-item-name` didn't. A server that already has a `config.yml` keeps its saved wording until those lines are removed or edited. Tested: the unit suite (291, one new test that `/msg <name>` shows as text) and the leak check. Not tested: the bot suite (its expected strings were updated but not run) or a real game client.
 - README spelling: colour is now color in the status note and the Messages section (K828). Prose only; no config key, command or message changed. Tested: the README and leak checks. No build or bot run, since no code changed.
 
 ## 0.13.0
