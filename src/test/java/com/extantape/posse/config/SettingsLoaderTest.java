@@ -1,6 +1,8 @@
 package com.extantape.posse.config;
 
 import com.extantape.posse.rules.Reach;
+import com.extantape.posse.text.Messages;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -67,7 +69,14 @@ class SettingsLoaderTest {
     void messagesOverrideDefaults() {
         SettingsLoader.Result r = load("messages:\n  chat-closed-here: \"<gray>Try talking to the guide!\"\n", null, null);
         assertEquals("<gray>Try talking to the guide!", r.settings().messages().get("chat-closed-here"));
-        assertTrue(r.settings().messages().get("filtered-chat").contains("wasn't sent"));
+        assertTrue(r.settings().messages().get("filtered-chat").contains("Not sent"));
+    }
+
+    @Test
+    void defaultMessagesShowTheirCommandHintsAsText() {
+        Messages messages = new Messages(load(null, null, null).settings().messages());
+        String reply = PlainTextComponentSerializer.plainText().serialize(messages.get("reply-nobody"));
+        assertEquals("Nobody to reply to. Use /msg <name>.", reply);
     }
 
     @Test

@@ -92,7 +92,7 @@ async function matrixChat() {
     if (JSON.stringify(want) !== JSON.stringify(heard[a])) bad.push(`${a}: want ${want} got ${heard[a]}`);
   }
   check(`chat from each of ${NAMES.length} players reaches exactly the expected players`, bad.length === 0, bad.join('; '));
-  check('N2 (hall, no circle) is told chat opens once they join a circle', bots.N2.heard("Chat opens here once you've joined a circle", marks.N2));
+  check('N2 (hall, no circle) is told chat opens once they join a circle', bots.N2.heard('Join a circle to chat', marks.N2));
 }
 
 async function matrixMessages() {
@@ -115,7 +115,7 @@ async function matrixMessages() {
     }
     // The blocked sender is told who they couldn't reach, and pointed to /circles.
     const blockedPair = NAMES.flatMap((a) => NAMES.map((b) => [a, b])).find(([a, b]) => a !== b && canSpeak(a) && !reaches(a, b));
-    if (blockedPair && !bots[blockedPair[0]].heard(`${blockedPair[1]} can't hear you from where you are`, marks[blockedPair[0]])) bad.push(`${cmd}: no explanation to ${blockedPair[0]}`);
+    if (blockedPair && !bots[blockedPair[0]].heard(`Not sent: ${blockedPair[1]} can't hear you.`, marks[blockedPair[0]])) bad.push(`${cmd}: no explanation to ${blockedPair[0]}`);
   }
   check(`${count} private messages delivered or blocked exactly as expected`, bad.length === 0, bad.slice(0, 12).join('; '));
   const m = bots.N1.mark(); bots.N1.say('/msg @a hello');
@@ -132,7 +132,7 @@ async function circlesCommand() {
   check('/circles names exactly who can hear you', lines.includes(`(${want.length}): ${want.join(', ')}`), `${want} in ${lines}`);
   const n = bots.N2.mark(); bots.N2.say('/circles');
   await sleep(1000);
-  check('/circles in a circle-only world with no circle explains why', bots.N2.heard("You're not in any circles", n) && bots.N2.heard('Chat opens here', n), bots.N2.lines(n));
+  check('/circles in a circle-only world with no circle explains why', bots.N2.heard("You're not in any circles", n) && bots.N2.heard('Join a circle to chat', n), bots.N2.lines(n));
   await lp('user R1 permission set posse.circles.names false');
   const k = bots.R1.mark(); bots.R1.say('/circles');
   check('without posse.circles.names, only a count', await bots.R1.waitFor(/People online who can hear you: \d+$/, 3000, k), bots.R1.lines(k));
@@ -149,12 +149,12 @@ async function blockedCommands() {
   for (const f of ['/only', '/isort', '/help']) { const m = bots.N1.mark(); bots.N1.say(f); await sleep(1200); if (bots.N1.heard('BLOCKTEST', m)) bad.push(f); }
   check('unlisted commands pass', bad.length === 0, bad);
   let m = bots.N1.mark(); bots.N1.say('/me waves');
-  check('/me is off while circles are on, with a reason', await bots.N1.waitFor('would reach everyone on the server', 3000, m));
+  check('/me is off while circles are on, with a reason', await bots.N1.waitFor('is off here. Just chat normally', 3000, m));
   m = bots.N3.mark(); bots.N1.say('/minecraft:me waves again'); await sleep(1200);
   check('nobody out of reach sees /minecraft:me', !bots.N3.heard('waves again', m));
   m = bots.M1.mark(); const n = bots.N3.mark(); bots.M1.say('/me moderator wave');
   await sleep(1200);
-  check('a moderator with bypass can still use /me', bots.N3.heard('moderator wave', n) && !bots.M1.heard('would reach everyone', m));
+  check('a moderator with bypass can still use /me', bots.N3.heard('moderator wave', n) && !bots.M1.heard('is off here', m));
 }
 
 async function replies() {
@@ -163,10 +163,10 @@ async function replies() {
   bots.R1.say('/msg N1 start'); await sleep(800);
   let m = bots.N1.mark(); bots.N1.say('/r still here');
   await sleep(1200);
-  check('/r to someone still in reach passes', !bots.N1.heard(/reply wasn't sent/, m), bots.N1.lines(m));
+  check('/r to someone still in reach passes', !bots.N1.heard(/Not sent: R1 can't hear you now/, m), bots.N1.lines(m));
   await s.run('mt tp R1 meadow', /HRT tp R1 meadow true/); await sleep(800);
   m = bots.N1.mark(); bots.N1.say('/reply are you there');
-  check('/reply after the other player moves out of reach is blocked and explained', await bots.N1.waitFor("R1 has moved somewhere they can't hear you", 3000, m), bots.N1.lines(m));
+  check('/reply after the other player moves out of reach is blocked and explained', await bots.N1.waitFor("Not sent: R1 can't hear you now", 3000, m), bots.N1.lines(m));
   await s.run(`mt tp R1 ${PEOPLE.R1.world}`, /HRT tp R1 world true/); await sleep(800);
 }
 
@@ -175,12 +175,12 @@ async function filter() {
   const marks = Object.fromEntries(all().map((b) => [b.name, b.mark()]));
   bots.R1.say('this is sh1t'); await sleep(1200);
   check('filtered chat is not delivered', !bots.R2.heard('sh1t', marks.R2) && !bots.N1.heard('sh1t', marks.N1));
-  check('the speaker is told kindly', bots.R1.heard("a word we don't use here", marks.R1));
+  check('the speaker is told kindly', bots.R1.heard("that word isn't used here", marks.R1));
   bots.R1.say('Scunthorpe has a classic assassin'); await sleep(1200);
   check('ordinary words that contain a blocked one pass (Scunthorpe)', bots.R2.heard('Scunthorpe has a classic assassin', marks.R2));
   const m = bots.R1.mark(); bots.R1.say('/msg R2 you are a b1tch');
   await sleep(1200);
-  check('filtered private message is not delivered', !bots.R2.heard('b1tch', marks.R2) && bots.R1.heard("a word we don't use here", m));
+  check('filtered private message is not delivered', !bots.R2.heard('b1tch', marks.R2) && bots.R1.heard("that word isn't used here", m));
 
   section('Filter bypass for adult groups, granted and removed with LuckPerms, no relog');
   await lp('user R1 permission set posse.filter.bypass true');
@@ -189,10 +189,10 @@ async function filter() {
   k = bots.R2.mark(); bots.R1.say('/msg R2 that was sh1t'); await sleep(1200);
   check('with posse.filter.bypass, private messages are not filtered', bots.R2.heard('that was sh1t', k), bots.R2.lines(k));
   k = bots.R1.mark(); const own = bots.R2.mark(); bots.R2.say('this is sh1t too'); await sleep(1200);
-  check('players without it are still filtered', !bots.R1.heard('sh1t too', k) && bots.R2.heard("a word we don't use here", own), bots.R2.lines(own));
+  check('players without it are still filtered', !bots.R1.heard('sh1t too', k) && bots.R2.heard("that word isn't used here", own), bots.R2.lines(own));
   await lp('user R1 permission unset posse.filter.bypass');
   k = bots.R2.mark(); const told = bots.R1.mark(); bots.R1.say('this is sh1t again'); await sleep(1200);
-  check('removing it filters again straight away', !bots.R2.heard('sh1t again', k) && bots.R1.heard("a word we don't use here", told));
+  check('removing it filters again straight away', !bots.R2.heard('sh1t again', k) && bots.R1.heard("that word isn't used here", told));
 }
 
 async function maskForViewers() {
@@ -217,7 +217,7 @@ async function maskForViewers() {
     check('an adult\'s private message to an adult is as written', bots.R2.heard('fuk between adults', k), bots.R2.lines(k));
     await lp('user R2 permission unset posse.filter.bypass');
     k = bots.R1.mark(); const own = bots.R2.mark(); bots.R2.say('fuk from a kid'); await sleep(1200);
-    check('a filtered player\'s own blocked word is still stopped and explained', !bots.R1.heard('from a kid', k) && bots.R2.heard("a word we don't use here", own), bots.R2.lines(own));
+    check('a filtered player\'s own blocked word is still stopped and explained', !bots.R1.heard('from a kid', k) && bots.R2.heard("that word isn't used here", own), bots.R2.lines(own));
     // Books are stored once for everyone, so an adult's blocked word is saved as ****.
     await s.run('mt give R1 writable_book', /HRT give/);
     for (let i = 0; i < 40 && !bots.R1.bot.inventory.slots[36]; i++) await sleep(100);
@@ -252,7 +252,7 @@ async function writing() {
       await Promise.race([bots[who].bot.writeBook(36, [text]).catch(() => {}), sleep(2500)]);
       // Paper kicks a player who edits books too quickly, so leave a gap.
       await sleep(3000);
-      const told = bots[who].heard(/book has a word|Writing on signs, books and item names opens/, m);
+      const told = bots[who].heard(/Not saved: that word|Join a circle to write here/, m);
       check(`book edit, ${why}: ${wantBlocked ? 'refused and explained' : 'allowed'}`, told === wantBlocked, bots[who].lines(m));
     } catch (e) { skip(`book edit, ${why}`, 'the bot could not edit a book: ' + e.message); }
     if (bypass) await lp(`user ${who} permission unset posse.filter.bypass`);
@@ -419,7 +419,7 @@ async function load() {
   check('no bot was kicked', extra.every((b) => !b.kicked), extra.filter((b) => b.kicked).map((b) => b.name + ' ' + b.kicked));
   check('no blocked-thread warnings', !/Thread .* blocked|Can't keep up/.test(s.log), (s.log.match(/.*(blocked|Can't keep up).*/) || [''])[0]);
   const r = extra[0].mark(); extra[0].say('/r hello');
-  check('/r with nobody to reply to says so', await extra[0].waitFor("There's nobody to reply to yet", 3000, r));
+  check('/r with nobody to reply to says so', await extra[0].waitFor('Nobody to reply to', 3000, r));
   extra.forEach((b) => b.quit());
   await sleep(1500);
 }
@@ -446,7 +446,7 @@ async function pausedOnBrokenStart() {
   check('a player who isn\'t an admin isn\'t', !bots.R1.lines(0).some((l) => /paused because the config couldn't be read/.test(l)));
   const m1 = bots.R1.mark(), m2 = bots.R2.mark();
   bots.R1.say('paused hello'); await sleep(1200);
-  check('chat is paused, and the player is told', bots.R1.heard('Chat is paused for a moment', m1) && !bots.R2.heard('paused hello', m2));
+  check('chat is paused, and the player is told', bots.R1.heard('Chat is paused. Try again soon', m1) && !bots.R2.heard('paused hello', m2));
   bots.R1.say('/msg R2 paused pm'); await sleep(1200);
   check('private messages are paused too', !bots.R2.heard('paused pm', m2));
   check('D283: while paused, nobody is listed to anyone else (fail closed)', !listedTo('R1', 'R2') && !listedTo('R2', 'R1'));
