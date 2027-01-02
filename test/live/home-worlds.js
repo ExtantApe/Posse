@@ -456,7 +456,7 @@ presence: reach
   await standIn('K1', 'grownups', OPEN);
   check('lobby open to kids: a kid outside their worlds is sent to the lobby, with kidland loaded', (await waitWhere('K1', 'lobby')) === 'lobby', await where('K1'));
   check('and is not disconnected', !bots.K1.ended, bots.K1.kicked);
-  check('and is told they are in the lobby', await bots.K1.waitFor(/in lobby now, because/, 4000, lm), bots.K1.lines(lm).slice(-3).join(' | '));
+  check('and is told they are in the lobby', await bots.K1.waitFor(/Moved to lobby; your last world is closed to you/, 4000, lm), bots.K1.lines(lm).slice(-3).join(' | '));
   await standIn('K1', 'grownups', SHUT);
   check('lobby not open to kids: disconnected', (await gone('K1')) && SORRY.test(bots.K1.kicked || ''), bots.K1.kicked);
   await sleep(1500);
